@@ -9,6 +9,7 @@ from sqlalchemy import UniqueConstraint, and_, false, or_
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from utils.auth import Admin, Student, Teacher, db
+from utils.session_policy import parse_session_timeout
 
 try:
     from utils.auth import Staff
@@ -543,6 +544,9 @@ class RBACRole(db.Model):
 
     description = db.Column(db.String(500))
 
+    # Minutes a user with this role may be inactive before being signed out. NULL = default.
+    session_timeout_minutes = db.Column(db.Integer, nullable=True)
+
     user_type = db.Column(
         db.String(20),
         nullable=False,
@@ -619,6 +623,8 @@ class RBACRolePermission(db.Model):
         index=True,
     )
 
+    # Minutes for users of this role on this dashboard. NULL = use the role's timeout.
+    session_timeout_minutes = db.Column(db.Integer, nullable=True)
     can_view = db.Column(
         db.Boolean,
         nullable=False,
@@ -1107,6 +1113,113 @@ def empty_action_map(default=False):
     }
 
 
+ROLE_SCOPE = "role"
+
+
+class RBACSchoolSessionTimeout(db.Model):
+    """A school's own idle sign-out times. One row per role default and per dashboard.
+
+    Default roles are shared by every school, so a school's timeout is stored here, not on the
+    shared role or permission rows. A school's row always wins; blank means no row.
+    """
+
+    __tablename__ = "rbac_school_session_timeouts"
+    __table_args__ = (UniqueConstraint("school_id", "role_id", "scope", name="uq_school_role_scope"),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    school_id = db.Column(db.Integer, nullable=False, index=True)
+    role_id = db.Column(db.Integer, db.ForeignKey("rbac_roles.id", ondelete="CASCADE"), nullable=False, index=True)
+    scope = db.Column(db.String(64), nullable=False)  # "role" or a dashboard code
+    minutes = db.Column(db.Integer, nullable=False)
+
+
+def _school_timeout_map(role_ids, school_id=None):
+    school_id = school_id or _current_school_id()
+    if not role_ids:
+        return {}
+    rows = RBACSchoolSessionTimeout.query.filter(
+        RBACSchoolSessionTimeout.school_id == school_id,
+        RBACSchoolSessionTimeout.role_id.in_(list(role_ids)),
+    ).all()
+    return {(r.role_id, r.scope): r.minutes for r in rows}
+
+
+def _role_default_for_school(role, overrides=None, school_id=None):
+    school_id = school_id or _current_school_id()
+    if overrides is None:
+        overrides = _school_timeout_map([role.id], school_id)
+    if (role.id, ROLE_SCOPE) in overrides:
+        return overrides[(role.id, ROLE_SCOPE)]
+    # Only roles this school owns fall back to the role's own column.
+    return role.session_timeout_minutes if role.school_id == school_id else None
+
+
+def _module_timeouts_for_school(role, overrides=None, school_id=None):
+    school_id = school_id or _current_school_id()
+    if overrides is None:
+        overrides = _school_timeout_map([role.id], school_id)
+    result = {}
+    for rp in role.permissions:
+        code = rp.module.code
+        if (role.id, code) in overrides:
+            result[code] = overrides[(role.id, code)]
+        elif role.school_id == school_id and rp.session_timeout_minutes is not None:
+            result[code] = rp.session_timeout_minutes
+    for (rid, code), minutes in overrides.items():
+        if rid == role.id and code != ROLE_SCOPE:
+            result.setdefault(code, minutes)
+    return {code: minutes for code, minutes in result.items() if minutes is not None}
+
+
+def _store_timeout(role_id, scope, minutes, school_id=None):
+    school_id = school_id or _current_school_id()
+    row = RBACSchoolSessionTimeout.query.filter_by(school_id=school_id, role_id=role_id, scope=scope).first()
+    if minutes is None:
+        if row:
+            db.session.delete(row)
+        return
+    if row:
+        row.minutes = minutes
+    else:
+        db.session.add(RBACSchoolSessionTimeout(school_id=school_id, role_id=role_id, scope=scope, minutes=minutes))
+
+
+def user_timeout_candidates(user_type, user_id, school_id=None):
+    """Every idle time that applies to this user: one per dashboard their roles grant."""
+    school_id = school_id or _current_school_id()
+    roles = (
+        RBACRole.query.join(RBACUserRole, RBACUserRole.role_id == RBACRole.id)
+        .filter(RBACUserRole.user_type == user_type, RBACUserRole.user_id == user_id, RBACRole.is_active.is_(True))
+        .all()
+    )
+    if not roles:
+        return []
+    role_ids = [r.id for r in roles]
+    overrides = _school_timeout_map(role_ids, school_id)
+    by_role = {}
+    for perm in RBACRolePermission.query.filter(RBACRolePermission.role_id.in_(role_ids)).all():
+        by_role.setdefault(perm.role_id, []).append(perm)
+
+    candidates = []
+    for role in roles:
+        default = _role_default_for_school(role, overrides, school_id)
+        granted = [p for p in by_role.get(role.id, []) if any([p.can_view, p.can_create, p.can_edit, p.can_delete])]
+        if not granted:
+            if default is not None:
+                candidates.append(default)
+            continue
+        for perm in granted:
+            code = perm.module.code
+            value = overrides.get((role.id, code))
+            if value is None and role.school_id == school_id:
+                value = perm.session_timeout_minutes
+            if value is None:
+                value = default
+            if value is not None:
+                candidates.append(value)
+    return candidates
+
+
 def serialize_role_permissions(role):
     permission_map = {}
 
@@ -1138,6 +1251,8 @@ def serialize_role(role):
         "description": role.description,
         "user_type": role.user_type,
         "is_system": role.is_system,
+        "session_timeout_minutes": _role_default_for_school(role),
+        "module_session_timeouts": _module_timeouts_for_school(role),
         "is_active": role.is_active,
         "assigned_users": assigned_users,
         "permissions": serialize_role_permissions(role),
@@ -1621,6 +1736,11 @@ class RBACRoleListAPI(MethodView):
 
         actor = get_actor_identity()
 
+        try:
+            session_timeout = parse_session_timeout(data.get("session_timeout_minutes"))
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+
         role = RBACRole(
             school_id=_current_school_id(),
             name=name,
@@ -1628,6 +1748,7 @@ class RBACRoleListAPI(MethodView):
             description=description,
             user_type=user_type,
             is_system=False,
+            session_timeout_minutes=session_timeout,
             is_active=parse_boolean(
                 data.get("is_active"),
                 True,
@@ -1722,6 +1843,17 @@ class RBACRoleDetailAPI(MethodView):
         if not role:
             return jsonify({"error": "Role not found"}), 404
 
+        # Session timeout is the one setting every role can have, including built-in roles.
+        # Nothing else about a built-in role can change.
+        body = request.get_json(silent=True) or {}
+        if body and set(body.keys()) <= {"session_timeout_minutes"}:
+            try:
+                role.session_timeout_minutes = parse_session_timeout(body.get("session_timeout_minutes"))
+            except ValueError as exc:
+                return jsonify({"error": str(exc)}), 400
+            db.session.commit()
+            return jsonify({"role": serialize_role(role)}), 200
+
         if not _role_is_editable(role):
             return jsonify({"error": _SYSTEM_ROLE_READONLY_ERROR}), 403
 
@@ -1758,6 +1890,12 @@ class RBACRoleDetailAPI(MethodView):
             )
 
         actor = get_actor_identity()
+
+        if "session_timeout_minutes" in data:
+            try:
+                role.session_timeout_minutes = parse_session_timeout(data.get("session_timeout_minutes"))
+            except ValueError as exc:
+                return jsonify({"error": str(exc)}), 400
 
         role.name = name
         role.code = code
@@ -2518,3 +2656,40 @@ class MyDashboardAccessAPI(MethodView):
             ),
             200,
         )
+
+
+class RBACRoleSessionTimeoutAPI(MethodView):
+    """Saves a role's idle sign-out times: the role default and each dashboard's own time.
+
+    Body: {"role": minutes|null, "modules": {"academic": minutes|null, ...}}
+    A dashboard left blank uses the role's default. Built-in roles can be changed here as well.
+    """
+
+    decorators = [super_admin_required]
+
+    def put(self, role_id):
+        role = _get_visible_role(role_id)
+        if not role:
+            return jsonify({"error": "Role not found"}), 404
+
+        data = request.get_json(silent=True) or {}
+        modules = data.get("modules") or {}
+        if not isinstance(modules, dict):
+            return jsonify({"error": "Dashboard timeouts must be sent as a list by dashboard"}), 400
+
+        try:
+            if "role" in data:
+                _store_timeout(role.id, ROLE_SCOPE, parse_session_timeout(data.get("role")))
+            for code, raw_value in modules.items():
+                value = parse_session_timeout(raw_value)
+                module = RBACModule.query.filter_by(code=code).first()
+                if not module:
+                    db.session.rollback()
+                    return jsonify({"error": f"Unknown dashboard: {code}"}), 400
+                _store_timeout(role.id, code, value)
+        except ValueError as exc:
+            db.session.rollback()
+            return jsonify({"error": str(exc)}), 400
+
+        db.session.commit()
+        return jsonify({"role": serialize_role(role)}), 200

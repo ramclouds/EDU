@@ -11,11 +11,13 @@ import { useStudentTimeTable } from "../controllers/StudentSide/useStudentTimeTa
 import { useStudentAttendance } from "../controllers/StudentSide/useStudentAttendance";
 import { useStudentExams } from "../controllers/Academic/useStudentExams";
 import { useStudentHostel } from "../controllers/Hostel/useStudentHostel";
+import { useStudentSchoolFees } from "../controllers/StudentSide/useStudentSchoolFees";
 import { useStudentLibrary } from "../controllers/Library/useStudentLibrary";
 import { useStudentAccess } from "../controllers/StudentSide/useStudentAccess";
 import GlobalSearch from "../components/GlobalSearch";
 import { SchoolName, SchoolLogo } from "../components/SchoolBrand";
 import { schoolDisplayName } from "../lib/schoolProfile";
+import DashboardSwitcher from "../components/DashboardSwitcher";
 
 // ================= HOSTEL: SMALL DISPLAY HELPERS =================
 const SEARCH_SECTIONS = [{ key: "announcements", label: "Announcements" }, { key: "assignments", label: "Assignments" }, { key: "attendance", label: "Attendance" }, { key: "dashboard", label: "Dashboard" }, { key: "exams", label: "Exams" }, { key: "leaves", label: "Leaves" }, { key: "library", label: "Library" }, { key: "profile", label: "Profile" }, { key: "settings", label: "Settings" }, { key: "studhostel", label: "Studhostel" }, { key: "timetable", label: "Timetable" }];
@@ -305,6 +307,15 @@ function StudentDashboard() {
     handleRaiseComplaint,
   } = useStudentHostel(fetchWithAuth, activeSection, showToast);
 
+  const {
+    loading: schoolFeesLoading,
+    loaded: schoolFeesLoaded,
+    summary: schoolFeeSummary,
+    nextDue: schoolNextDue,
+    installments: schoolInstallments,
+    payments: schoolPayments,
+  } = useStudentSchoolFees(fetchWithAuth, activeSection, showToast);
+
   // Hostel and Library menu items appear only for students who use them.
   const { hostelAllocated, libraryMember } = useStudentAccess();
 
@@ -396,7 +407,7 @@ function StudentDashboard() {
   );
 
   return (
-    <div className="flex">
+    <div className="field-theme flex">
       {/* MOBILE OVERLAY */}
       {sidebarOpen && (
         <div
@@ -447,6 +458,7 @@ function StudentDashboard() {
             ["assignments", "bi-journal-text", "Assignments"],
             ["exams", "bi-award", "Exams & Results"],
             ["timetable", "bi-clock", "Timetable"],
+            ["schoolfees", "bi-cash-coin", "School Fees"],
             ...(hostelAllocated ? [["studhostel", "bi-building", "Hostel"]] : []),
             ...(libraryMember ? [["library", "bi-collection", "Library"]] : []),
             ["leaves", "bi-calendar-check", "My Leave"],
@@ -489,6 +501,9 @@ function StudentDashboard() {
             );
           })}
         </nav>
+        <div className="shrink-0 border-t border-gray-100 px-2 py-3 dark:border-slate-700">
+          <DashboardSwitcher expanded={sidebarOpen} />
+        </div>
 
         <div
           className={`border-t border-gray-100 dark:border-slate-700 
@@ -1860,6 +1875,111 @@ dark:bg-slate-900 text-gray-800 dark:text-gray-100`}
         {/* ===================== TIMETABLE SECTION END ========================*/}
 
         {/* ===================== HOSTEL SECTION START ========================*/}
+        {activeSection === "schoolfees" && (
+          <section className="space-y-6">
+            <div className="bg-gradient-to-r from-indigo-600 to-purple-600 rounded-2xl p-5 text-white shadow-lg">
+              <h2 className="text-lg sm:text-xl font-semibold">School Fees</h2>
+              <p className="text-xs sm:text-sm opacity-90">
+                Your fee schedule, what you have paid and what is still pending.
+              </p>
+            </div>
+
+            {schoolFeesLoading && !schoolFeesLoaded && (
+              <p className="text-center text-sm text-gray-500 py-10">Loading your fees...</p>
+            )}
+
+            {schoolFeesLoaded && (
+              <>
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                  {[
+                    ["Total billed", schoolFeeSummary.total_billed, "text-gray-800 dark:text-white"],
+                    ["Paid", schoolFeeSummary.total_paid, "text-green-600 dark:text-green-400"],
+                    ["Pending", schoolFeeSummary.total_pending, "text-orange-600 dark:text-orange-400"],
+                    ["Overdue installments", schoolFeeSummary.overdue_installments, "text-red-600 dark:text-red-400", true],
+                  ].map(([label, value, color, isCount]) => (
+                    <div key={label} className="bg-white dark:bg-slate-800 rounded-2xl border border-gray-100 dark:border-slate-700 shadow-sm p-4">
+                      <p className="text-xs text-gray-500 dark:text-gray-400">{label}</p>
+                      <p className={`text-lg font-bold mt-1 ${color}`}>
+                        {isCount ? value : formatCurrency(value)}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+
+                {schoolNextDue ? (
+                  <div className="bg-white dark:bg-slate-800 rounded-2xl border border-indigo-200 dark:border-indigo-800 shadow-sm p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                    <div>
+                      <p className="text-xs uppercase tracking-wide text-indigo-600 dark:text-indigo-300">Next payment due</p>
+                      <p className="font-semibold text-gray-800 dark:text-white">{schoolNextDue.title}</p>
+                      <p className="text-xs text-gray-500 dark:text-gray-400">Due {schoolNextDue.due_date}</p>
+                    </div>
+                    <p className="text-xl font-bold text-gray-900 dark:text-white">
+                      {formatCurrency(schoolNextDue.balance)}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="bg-green-50 dark:bg-green-900/20 rounded-2xl border border-green-200 dark:border-green-800 p-5 text-sm text-green-700 dark:text-green-300">
+                    Nothing is pending. Your school fees are up to date.
+                  </div>
+                )}
+
+                <div className="bg-white dark:bg-slate-800 rounded-2xl border border-gray-100 dark:border-slate-700 shadow-sm p-5">
+                  <h3 className="font-bold text-gray-800 dark:text-white mb-3">Payment schedule</h3>
+                  {schoolInstallments.length === 0 && (
+                    <p className="text-xs text-gray-500 text-center py-6">No fees have been assigned to you yet.</p>
+                  )}
+                  <div className="divide-y divide-gray-100 dark:divide-slate-700">
+                    {schoolInstallments.map((item) => (
+                      <div key={item.id} className="py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium text-gray-800 dark:text-white">{item.title}</p>
+                          <p className="text-xs text-gray-500 dark:text-gray-400">
+                            Due {item.due_date} · Paid {formatCurrency(item.paid_amount)} of {formatCurrency(item.net_payable)}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-3">
+                          <span
+                            className={`text-[10px] px-2 py-0.5 rounded-full ${
+                              item.status === "Paid" ? "bg-green-100 text-green-700"
+                                : item.status === "Overdue" ? "bg-red-100 text-red-700"
+                                  : item.status === "Partial" ? "bg-yellow-100 text-yellow-700"
+                                    : item.status === "Waived" ? "bg-gray-200 text-gray-600"
+                                      : "bg-blue-100 text-blue-700"
+                            }`}
+                          >
+                            {item.status}
+                          </span>
+                          <span className="text-sm font-semibold text-gray-800 dark:text-white">
+                            {formatCurrency(item.balance)}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="bg-white dark:bg-slate-800 rounded-2xl border border-gray-100 dark:border-slate-700 shadow-sm p-5">
+                  <h3 className="font-bold text-gray-800 dark:text-white mb-3">Payment history</h3>
+                  {schoolPayments.length === 0 && (
+                    <p className="text-xs text-gray-500 text-center py-6">No payments recorded yet.</p>
+                  )}
+                  <div className="divide-y divide-gray-100 dark:divide-slate-700">
+                    {schoolPayments.map((p) => (
+                      <div key={p.id} className="py-2 flex items-center justify-between text-sm">
+                        <div>
+                          <p className="text-gray-800 dark:text-white">Receipt #{p.receipt_number}</p>
+                          <p className="text-xs text-gray-500">{p.payment_date} · {p.payment_mode}</p>
+                        </div>
+                        <span className="font-semibold text-green-600">{formatCurrency(p.amount)}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
+          </section>
+        )}
+
         {activeSection === "studhostel" && (
           <section className="p-4 sm:p-6 space-y-6">
             {hostelLoading ? (

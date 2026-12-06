@@ -4,6 +4,8 @@ import { useSectionInUrl } from "../controllers/useSectionInUrl";
 import { useDashboardAccess } from "../controllers/Auth/useDashboardAccess";
 import DashboardSwitcher from "../components/DashboardSwitcher";
 import { useState, useEffect, useRef } from "react";
+import ActivityLogsPanel from "../components/ActivityLogsPanel";
+import NotBuiltYet from "../components/NotBuiltYet";
 import {
   APP_YEAR,
   BASE_URL,
@@ -18,6 +20,29 @@ import { SchoolName, SchoolLogo } from "../components/SchoolBrand";
 import { schoolDisplayName } from "../lib/schoolProfile";
 
 const SEARCH_SECTIONS = [{ key: "dashboard", label: "Dashboard" }, { key: "profile", label: "Profile" }, { key: "settings", label: "Settings" }];
+
+// Menu items whose sections are planned but not built yet. They show a clear message.
+const HR_NOT_BUILT = {
+  "appraisals": "Appraisals",
+  "attendance": "Attendance",
+  "announcements": "Announcements",
+  "departments": "Departments",
+  "designations": "Designations",
+  "documents": "Documents",
+  "interviews": "Interviews",
+  "job-posting": "Job Posting",
+  "leave-management": "Leave Management",
+  "leave-requests": "Leave Requests",
+  "notifications": "Notifications",
+  "payroll": "Payroll",
+  "payslips": "Payslips",
+  "performance": "Performance",
+  "recruitment": "Recruitment",
+  "salary-management": "Salary Management",
+  "staff": "Staff",
+  "staff-directory": "Staff Directory",
+  "training": "Training",
+};
 
 function HRAdminDashboard() {
   // UI STATE (LOCAL COMPONENT STATE)
@@ -131,7 +156,7 @@ function HRAdminDashboard() {
   }, []);
 
   return (
-    <div className="flex">
+    <div className="field-theme flex">
       {/* MOBILE OVERLAY */}
       {sidebarOpen && (
         <div
@@ -178,7 +203,6 @@ function HRAdminDashboard() {
         {/* NAV */}
         {/* ========================= HR Mgmt SIDEBAR NAV ========================= */}
         <nav className="h-full overflow-y-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden scroll-smooth px-4 py-4 space-y-2 text-sm">
-          <DashboardSwitcher expanded={sidebarExpanded} />
           {[
             {
               title: "MAIN",
@@ -303,6 +327,9 @@ function HRAdminDashboard() {
             </div>
           ))}
         </nav>
+        <div className="shrink-0 border-t border-gray-100 px-2 py-3 dark:border-slate-700">
+          <DashboardSwitcher expanded={sidebarExpanded} />
+        </div>
 
         {/* FOOTER */}
         <div
@@ -615,6 +642,12 @@ function HRAdminDashboard() {
           )}
         </div>
         {/* ===================== DASHBOARD SECTION START =========================== */}
+        {activeSection === "activity-logs" && (
+          <ActivityLogsPanel fetchWithAuth={fetchWithAuth} showToast={showToast} dashboard="HR" title="Activity logs" />
+        )}
+
+        {HR_NOT_BUILT[activeSection] && <NotBuiltYet title={HR_NOT_BUILT[activeSection]} />}
+
         {activeSection === "dashboard" && (
           <section>
             <h1>hello Super Admin</h1>

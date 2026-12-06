@@ -99,7 +99,7 @@ def _safe_error(exc, secrets_to_hide=()):
     return text[:300]
 
 
-def build_message(cfg, to, subject, body, sender_name=None):
+def build_message(cfg, to, subject, body, sender_name=None, attachments=None):
     msg = EmailMessage()
     msg["From"] = formataddr((_line(sender_name or cfg.get("from_name"), 100), cfg["from_email"]))
     msg["To"] = _line(to, 254)
@@ -109,6 +109,10 @@ def build_message(cfg, to, subject, body, sender_name=None):
     if cfg.get("reply_to"):
         msg["Reply-To"] = cfg["reply_to"]
     msg.set_content(body or "", charset="utf-8")
+    # attachments: list of (filename, bytes, mime type such as "text/csv")
+    for filename, data, mime in attachments or []:
+        maintype, _, subtype = (mime or "application/octet-stream").partition("/")
+        msg.add_attachment(data, maintype=maintype, subtype=subtype or "octet-stream", filename=_line(filename, 200))
     return msg
 
 
@@ -142,7 +146,7 @@ def send_batch(cfg, password, items, sender_name=None):
                 raise MailError("The mail server rejected the username or password.") from exc
         for item in items:
             try:
-                msg = build_message(cfg, item["to"], item["subject"], item["body"], sender_name)
+                msg = build_message(cfg, item["to"], item["subject"], item["body"], sender_name, item.get("attachments"))
                 server.send_message(msg, from_addr=cfg["from_email"], to_addrs=[item["to"]])
                 results.append({"ok": True, "error": None})
             except (smtplib.SMTPException, OSError, ValueError) as exc:

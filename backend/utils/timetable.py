@@ -2,8 +2,10 @@ import logging
 from datetime import datetime, time
 from flask import jsonify, request
 from flask.views import MethodView
+from sqlalchemy import func
 from sqlalchemy.exc import SQLAlchemyError
 from utils.auth import db, Teacher
+from utils.timetable_periods_rules import validate_periods, to_hhmm
 from utils.auth_middleware import login_required
 from utils.rolePermissionManagement import permission_required
 from utils.studentDetails import StudentAcademicRecord, AcademicClass, Division, Section
@@ -75,6 +77,41 @@ class TimetableLecture(db.Model):
         ),
         db.UniqueConstraint("teacher_id", "day", "period_no", name="uq_teacher_period"),
     )
+
+
+class TimetablePeriod(db.Model):
+    """A school's time slot. Lectures take their start and end times from their period."""
+
+    __tablename__ = "timetable_periods"
+
+    id = db.Column(db.Integer, primary_key=True)
+    school_id = db.Column(db.Integer, db.ForeignKey("schools.id"), nullable=True, index=True)
+    period_no = db.Column(db.Integer, nullable=False)
+    label = db.Column(db.String(40), nullable=False)
+    start_time = db.Column(db.Time, nullable=False)
+    end_time = db.Column(db.Time, nullable=False)
+    is_break = db.Column(db.Boolean, nullable=False, default=False)
+    sort_order = db.Column(db.Integer, nullable=False, default=0)
+
+    __table_args__ = (
+        db.UniqueConstraint("school_id", "period_no", name="uq_timetable_period_no"),
+    )
+
+
+def _school_period(school_id, period_no):
+    return TimetablePeriod.query.filter_by(school_id=school_id, period_no=period_no).first()
+
+
+def _period_to_dict(period):
+    return {
+        "id": period.id,
+        "period_no": period.period_no,
+        "label": period.label,
+        "start": period.start_time.strftime("%H:%M"),
+        "end": period.end_time.strftime("%H:%M"),
+        "is_break": bool(period.is_break),
+        "sort_order": period.sort_order,
+    }
 
 
 class Timetable(db.Model):
@@ -203,10 +240,15 @@ class TimetableLectureAPI(MethodView):
         school_id = _current_school_id()
 
         try:
-            start_time = _parse_time(data["start_time"])
-            end_time = _parse_time(data["end_time"])
-        except (KeyError, ValueError) as exc:
-            return jsonify({"error": str(exc) if isinstance(exc, ValueError) else "start_time and end_time are required"}), 400
+            period_no = int(period_no)
+        except (TypeError, ValueError):
+            return jsonify({"error": "Choose a period"}), 400
+        period = _school_period(school_id, period_no)
+        if period is None:
+            return jsonify({"error": f"Period {period_no} is not defined. Add it under Periods first."}), 400
+        if period.is_break:
+            return jsonify({"error": f"{period.label} is a break and cannot hold a lecture"}), 400
+        start_time, end_time = period.start_time, period.end_time
 
         # Every referenced row must belong to the caller's school. Without
         if not Teacher.query.filter_by(id=teacher_id, school_id=school_id).first():
@@ -313,18 +355,97 @@ class TimetableLectureAPI(MethodView):
         lecture.teacher_id = data["teacher_id"]
         lecture.subject_id = data["subject_id"]
         lecture.day = data["day"]
-        lecture.period_no = data["period_no"]
         try:
-            lecture.start_time = _parse_time(data["start_time"])
-            lecture.end_time = _parse_time(data["end_time"])
-        except (KeyError, ValueError) as exc:
-            return jsonify({"error": str(exc) if isinstance(exc, ValueError) else "start_time and end_time are required"}), 400
+            period_no = int(data["period_no"])
+        except (KeyError, TypeError, ValueError):
+            return jsonify({"error": "Choose a period"}), 400
+        period = _school_period(school_id, period_no)
+        if period is None:
+            return jsonify({"error": f"Period {period_no} is not defined. Add it under Periods first."}), 400
+        if period.is_break:
+            return jsonify({"error": f"{period.label} is a break and cannot hold a lecture"}), 400
+        lecture.period_no = period_no
+        lecture.start_time = period.start_time
+        lecture.end_time = period.end_time
         lecture.room_no = data.get("room_no")
         lecture.remarks = data.get("remarks")
         lecture.lecture_type = data.get("lecture_type")
 
         db.session.commit()
         return jsonify({"message": "Lecture updated"})
+
+
+class TimetablePeriodsAPI(MethodView):
+    """GET: the school's periods. PUT: replace the whole list (validated as one set)."""
+
+    @permission_required("academic", "view")
+    def get(self):
+        school_id = _current_school_id()
+        periods = TimetablePeriod.query.filter_by(school_id=school_id).order_by(
+            TimetablePeriod.sort_order, TimetablePeriod.start_time
+        ).all()
+        return jsonify({"success": True, "periods": [_period_to_dict(p) for p in periods]}), 200
+
+    @permission_required("academic", "edit")
+    def put(self):
+        school_id = _current_school_id()
+        data = request.get_json(silent=True) or {}
+        rows, errors = validate_periods(data.get("periods"))
+        if errors:
+            return jsonify({"success": False, "error": errors[0], "errors": errors}), 400
+
+        new_numbers = {r["period_no"] for r in rows}
+        blocked = (
+            db.session.query(TimetableLecture.period_no, func.count(TimetableLecture.id))
+            .filter(
+                TimetableLecture.school_id == school_id,
+                ~TimetableLecture.period_no.in_(new_numbers),
+            )
+            .group_by(TimetableLecture.period_no)
+            .all()
+        )
+        if blocked:
+            numbers = ", ".join(str(no) for no, _ in sorted(blocked))
+            return jsonify({
+                "success": False,
+                "error": f"Periods {numbers} still have lectures. Remove those lectures, or keep those period numbers.",
+            }), 409
+
+        try:
+            existing = {p.period_no: p for p in TimetablePeriod.query.filter_by(school_id=school_id).all()}
+            for row in rows:
+                period = existing.pop(row["period_no"], None) or TimetablePeriod(
+                    school_id=school_id, period_no=row["period_no"]
+                )
+                period.label = row["label"]
+                period.start_time = datetime.strptime(row["start"], "%H:%M").time()
+                period.end_time = datetime.strptime(row["end"], "%H:%M").time()
+                period.is_break = row["is_break"]
+                period.sort_order = row["sort_order"]
+                db.session.add(period)
+                # Lectures keep the period's times in step with the definition. Their period
+                # number does not change, so this cannot create a new clash.
+                TimetableLecture.query.filter_by(
+                    school_id=school_id, period_no=row["period_no"]
+                ).update(
+                    {
+                        TimetableLecture.start_time: period.start_time,
+                        TimetableLecture.end_time: period.end_time,
+                    },
+                    synchronize_session=False,
+                )
+            for unused in existing.values():  # no lectures use these, so they can go
+                db.session.delete(unused)
+            db.session.commit()
+        except SQLAlchemyError:
+            db.session.rollback()
+            logger.exception("Saving timetable periods failed")
+            return jsonify({"success": False, "error": "Could not save the periods"}), 500
+
+        periods = TimetablePeriod.query.filter_by(school_id=school_id).order_by(
+            TimetablePeriod.sort_order
+        ).all()
+        return jsonify({"success": True, "message": "Periods saved", "periods": [_period_to_dict(p) for p in periods]}), 200
 
 
 class AdminTimetablePDFAPI(MethodView):

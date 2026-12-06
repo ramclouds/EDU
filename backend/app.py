@@ -29,6 +29,14 @@ from utils.photos import MyPhotoAPI, ProfilePhotoAPI
 from utils.password_reset import ForgotPasswordAPI, ResetPasswordAPI
 from utils.library_membership import StudentLibraryMembershipAPI
 from utils.platform import SchoolPlanAPI  # noqa: E402
+from utils.db_connection_admin import register_database_routes  # noqa: E402
+from utils.user_totp import UserTwoFactorAPI  # noqa: E402
+from utils.activity_audit import register_activity_audit  # noqa: E402
+from utils.fee_reports import register_fee_report_routes  # noqa: E402
+from utils.session_policy import register_session_routes  # noqa: E402
+from utils.platform import DeveloperSessionAPI  # noqa: E402
+from utils.people_profile import register_people_profile_routes  # noqa: E402
+from utils.rolePermissionManagement import RBACRoleSessionTimeoutAPI  # noqa: E402
 from utils.settings_admin import ServiceReloadAPI, SettingsAPI, SettingsApplyAPI
 from utils.profile import (
     DeveloperPasswordAPI,
@@ -106,6 +114,10 @@ from utils.accounts import (
     FeeStructureListAPI,
     FeeStructureDetailAPI,
     FeeStructureApplyAPI,
+    FeeStructurePreviewAPI,
+    FeeTargetsAPI,
+    FeeTargetStudentsAPI,
+    StudentSchoolFeesAPI,
     PendingFeesListAPI,
     AccountsBatchOptionsAPI,
     FeeReportsAPI,
@@ -196,6 +208,7 @@ from utils.timetable import (
     TimetableLectureAPI,
     AdminTimetableAPI,
     TimetableOptionsAPI,
+    TimetablePeriodsAPI,
     AdminTimetablePDFAPI,
 )
 
@@ -548,6 +561,26 @@ def create_app():
     app.add_url_rule("/api/developer/mail/platform/test", view_func=PlatformMailTestAPI.as_view("developer_platform_mail_test"), methods=["POST"])
     app.add_url_rule("/api/developer/schools/<int:school_id>/mail", view_func=SchoolMailAPI.as_view("developer_school_mail"), methods=["GET", "PUT", "DELETE"])
     app.add_url_rule("/api/developer/schools/<int:school_id>/mail/test", view_func=SchoolMailTestAPI.as_view("developer_school_mail_test"), methods=["POST"])
+    register_database_routes(app)
+    register_activity_audit(app)
+    register_fee_report_routes(app)
+    register_session_routes(app)
+    register_people_profile_routes(app)
+    app.add_url_rule(
+        "/api/developer/session",
+        view_func=DeveloperSessionAPI.as_view("developer_session"),
+        methods=["GET"],
+    )
+    app.add_url_rule(
+        "/api/rbac/roles/<int:role_id>/session-timeouts",
+        view_func=RBACRoleSessionTimeoutAPI.as_view("rbac_role_session_timeouts"),
+        methods=["PUT"],
+    )
+    app.add_url_rule(
+        "/api/me/2fa",
+        view_func=UserTwoFactorAPI.as_view("me_two_factor"),
+        methods=["GET", "POST", "PUT", "DELETE"],
+    )
     app.add_url_rule("/api/developer/broadcasts", view_func=BroadcastAPI.as_view("developer_broadcasts"), methods=["GET", "POST"])
     app.add_url_rule("/api/developer/broadcasts/<int:broadcast_id>", view_func=BroadcastDetailAPI.as_view("developer_broadcast_detail"), methods=["GET"])
     app.add_url_rule("/api/developer/settings", view_func=SettingsAPI.as_view("developer_settings"), methods=["GET", "PUT"])
@@ -1164,6 +1197,12 @@ def create_app():
         "/api/admin/timetable/options",
         view_func=TimetableOptionsAPI.as_view("timetable_options"),
         methods=["GET"],
+    )
+    # PERIOD TIMES (defined per school)
+    app.add_url_rule(
+        "/api/admin/timetable/periods",
+        view_func=TimetablePeriodsAPI.as_view("admin_timetable_periods"),
+        methods=["GET", "PUT"],
     )
     # CREATE LECTURE
     app.add_url_rule(
@@ -2169,6 +2208,26 @@ def create_app():
         view_func=FeeStructureApplyAPI.as_view("accounts_fee_structure_apply"),
         methods=["POST"],
     )
+    app.add_url_rule(
+        "/api/accounts/fee-structures/preview",
+        view_func=FeeStructurePreviewAPI.as_view("accounts_fee_structure_preview"),
+        methods=["POST"],
+    )
+    app.add_url_rule(
+        "/api/accounts/fee-targets",
+        view_func=FeeTargetsAPI.as_view("accounts_fee_targets"),
+        methods=["GET"],
+    )
+    app.add_url_rule(
+        "/api/accounts/fee-targets/students",
+        view_func=FeeTargetStudentsAPI.as_view("accounts_fee_target_students"),
+        methods=["GET"],
+    )
+    app.add_url_rule(
+        "/api/accounts/students/<int:student_id>/school-fees",
+        view_func=StudentSchoolFeesAPI.as_view("student_school_fees"),
+        methods=["GET"],
+    )
 
     # ==================== ACCOUNTS: PENDING FEES ====================
     app.add_url_rule(
@@ -2406,11 +2465,16 @@ if __name__ == "__main__":
             platform_tables = {
                 "schools", "developers", "developer_audit_logs", "school_domains", "school_branding",
                 "smtp_settings", "mail_broadcasts", "mail_deliveries", "developer_preferences",
+                "school_db_connections",
             }
             db.metadata.create_all(
                 bind=db.engine,
                 tables=[t for t in db.metadata.sorted_tables if t.name in platform_tables],
             )
+            from utils.db_connections import ensure_connection_columns
+            ensure_connection_columns(db.engine)
+            from utils.schema_guard import ensure_platform
+            ensure_platform(db.engine)
 
     # debug=True enables the Werkzeug interactive debugger, which allows
     app.run(host="0.0.0.0", port=5000, debug=is_dev)

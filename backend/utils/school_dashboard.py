@@ -127,6 +127,35 @@ def build_overview(school_id):
         "exams_awaiting_verification": _count(exams.filter(Exam.is_verified.is_(False))),
     }
 
+    # ---------- exam performance: the latest published exams ----------
+    from utils.academic import ExamResult, ExamSubject
+
+    exam_performance = []
+    recent_exams = exams.filter(Exam.is_published.is_(True)).order_by(Exam.id.desc()).limit(8).all()
+    for exam in recent_exams:
+        configs = {c.subject_id: c for c in sc(ExamSubject).filter(ExamSubject.exam_id == exam.id).all()}
+        results = sc(ExamResult).filter(ExamResult.exam_id == exam.id).all()
+        percents, passed = [], 0
+        students = set()
+        for r in results:
+            total = (r.internal_marks or 0) + (r.external_marks or 0) + (r.oral_marks or 0) + (r.practical_marks or 0)
+            out_of = (r.internal_out_of or 0) + (r.external_out_of or 0) + (r.oral_out_of or 0) + (r.practical_out_of or 0)
+            if out_of > 0:
+                percents.append(100.0 * total / out_of)
+            cfg = configs.get(r.subject_id)
+            if cfg is not None and cfg.passing_marks is not None and total >= cfg.passing_marks:
+                passed += 1
+            students.add(r.student_id)
+        exam_performance.append({
+            "exam_id": exam.id,
+            "exam_name": exam.exam_name,
+            "academic_year": exam.academic_year,
+            "verified": bool(exam.is_verified),
+            "students": len(students),
+            "average_percent": round(sum(percents) / len(percents), 1) if percents else None,
+            "pass_rate": round(100.0 * passed / len(results), 1) if results else None,
+        })
+
     # ---------- library ----------
     books = sc(Book).filter(Book.is_deleted.is_(False))
     issued_open = sc(BookIssue).filter(BookIssue.return_date.is_(None))
@@ -233,6 +262,7 @@ def build_overview(school_id):
                  "outstanding": round(outstanding, 2), "overdue_instalments": overdue_fees},
         "payroll": payroll,
         "academics": academics,
+        "exam_performance": exam_performance,
         "library": library,
         "hostel": hostel,
         "leave": leave,

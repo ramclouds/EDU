@@ -133,11 +133,19 @@ export function useAcademicClasses() {
     setClassErrors((prev) => ({ ...prev, [field]: "" }));
   }, []);
 
+  // Refresh both the class list and the dropdown options. Batches, divisions and sections
+  // are created in other sections, so the options must be fetched again when they are needed.
+  const reloadAll = useCallback(async () => {
+    await Promise.all([loadOptions(), loadClasses()]);
+  }, [loadOptions, loadClasses]);
+
   const openCreateClassModal = useCallback(() => {
     setClassForm(EMPTY_FORM);
     setClassErrors({});
     setClassModalOpen(true);
-  }, []);
+    // Fresh dropdown data without a page reload.
+    loadOptions();
+  }, [loadOptions]);
 
   const openEditClassModal = useCallback((academicClass) => {
     setClassForm({
@@ -315,6 +323,7 @@ export function useAcademicClasses() {
   }, []);
 
   return {
+    reloadAll,
     classes,
     classStats,
     classLoading,

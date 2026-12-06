@@ -16,9 +16,9 @@ class Asset(db.Model):
     __tablename__ = "assets"
 
     id = db.Column(db.BigInteger, primary_key=True)
-    school_id = db.Column(
-        db.Integer, db.ForeignKey("schools.id"), nullable=True, index=True
-    )
+    school_id = db.Column(
+        db.Integer, db.ForeignKey("schools.id"), nullable=True, index=True
+    )
 
     # Unique per school (see migration: uq_school_asset_id, uq_school_asset_code).
     asset_id = db.Column(db.String(50), nullable=False)
@@ -132,9 +132,9 @@ class AssetHistory(db.Model):
     __tablename__ = "asset_history"
 
     id = db.Column(db.BigInteger, primary_key=True)
-    school_id = db.Column(
-        db.Integer, db.ForeignKey("schools.id"), nullable=True, index=True
-    )
+    school_id = db.Column(
+        db.Integer, db.ForeignKey("schools.id"), nullable=True, index=True
+    )
     asset_id = db.Column(db.String(100))
     asset_code = db.Column(db.String(100))
     action = db.Column(db.String(50))
