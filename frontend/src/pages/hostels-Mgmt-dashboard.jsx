@@ -3,6 +3,7 @@ import UserAvatar from "../components/UserAvatar";
 import { useSectionInUrl } from "../controllers/useSectionInUrl";
 import DashboardSwitcher from "../components/DashboardSwitcher";
 import { useState, useEffect, useRef } from "react";
+import NotBuiltYet from "../components/NotBuiltYet";
 import {
   APP_YEAR,
   BASE_URL,
@@ -41,6 +42,11 @@ import { SchoolName, SchoolLogo } from "../components/SchoolBrand";
 import { schoolDisplayName } from "../lib/schoolProfile";
 
 const SEARCH_SECTIONS = [{ key: "activity-logs", label: "Activity logs" }, { key: "announcements", label: "Announcements" }, { key: "attendance", label: "Attendance" }, { key: "beds", label: "Beds" }, { key: "checkin-checkout", label: "Checkin checkout" }, { key: "complaints", label: "Complaints" }, { key: "dashboard", label: "Dashboard" }, { key: "fee-management", label: "Fee management" }, { key: "floors", label: "Floors" }, { key: "leave-requests", label: "Leave requests" }, { key: "maintenance", label: "Maintenance" }, { key: "meal-attendance", label: "Meal attendance" }, { key: "mess-menu", label: "Mess menu" }, { key: "notifications", label: "Notifications" }, { key: "payment", label: "Payment" }, { key: "pending-dues", label: "Pending dues" }, { key: "profile", label: "Profile" }, { key: "reports", label: "Reports" }, { key: "room-allotment", label: "Room allotment" }, { key: "rooms", label: "Rooms" }, { key: "settings", label: "Settings" }, { key: "staff", label: "Staff" }, { key: "students", label: "Students" }, { key: "visitors", label: "Visitors" }];
+
+// Sections planned but not built yet. They show a clear message instead of an empty page.
+const HOSTEL_NOT_BUILT = {
+  "leave-requests": "Leave requests",
+};
 
 function AdminDashboard() {
   // UI STATE (LOCAL COMPONENT STATE)
@@ -792,7 +798,7 @@ function AdminDashboard() {
   };
 
   return (
-    <div className="flex">
+    <div className="field-theme flex">
       {/* MOBILE OVERLAY */}
       {sidebarOpen && (
         <div
@@ -839,7 +845,6 @@ function AdminDashboard() {
         {/* NAV */}
         {/* ========================= HOSTEL ADMIN SIDEBAR NAV ========================= */}
         <nav className="h-full overflow-y-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden scroll-smooth px-4 py-4 space-y-2 text-sm">
-          <DashboardSwitcher expanded={sidebarExpanded} />
           {[
             // MAIN
             {
@@ -875,16 +880,6 @@ function AdminDashboard() {
                 ["attendance", "bi-calendar-check", "Attendance"],
                 ["checkin-checkout", "bi-box-arrow-in-right", "Check In / Out"],
                 ["leave-requests", "bi-journal-check", "Leave Requests"],
-              ],
-            },
-
-            // HOSTEL FEES
-            {
-              title: "HOSTEL FEES",
-              items: [
-                ["fees", "bi-cash-coin", "Fee Management"],
-                ["payments", "bi-credit-card", "Payments"],
-                ["dues", "bi-exclamation-circle", "Pending Dues"],
               ],
             },
 
@@ -988,6 +983,9 @@ function AdminDashboard() {
           ))}
 
         </nav>
+        <div className="shrink-0 border-t border-gray-100 px-2 py-3 dark:border-slate-700">
+          <DashboardSwitcher expanded={sidebarExpanded} />
+        </div>
         {/* FOOTER */}
         <div
           className={`border-t border-gray-100 dark:border-slate-700
@@ -1360,6 +1358,8 @@ function AdminDashboard() {
           )}
         </div>
         {/* ===================== DASHBOARD SECTION START =========================== */}
+        {HOSTEL_NOT_BUILT[activeSection] && <NotBuiltYet title={HOSTEL_NOT_BUILT[activeSection]} />}
+
         {activeSection === "dashboard" && (
           <section className="space-y-6 p-4 sm:p-6">
             {/* HEADER */}

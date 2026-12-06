@@ -1,9 +1,13 @@
+import logging
+import os
 from datetime import datetime, timedelta
 from functools import wraps
 
 from flask import jsonify, request
 
 from utils.auth import TOKEN_EXPIRY_HOURS, Admin, Student, Teacher, db
+
+SESSION_MAX_HOURS = float(os.getenv("SESSION_MAX_HOURS", "12"))
 from utils.security import hash_token
 from utils.session import SCHOOL_COOKIE, SCHOOL_CSRF_COOKIE, SCHOOL_CSRF_HEADER, bearer_token, csrf_passes
 
@@ -42,6 +46,9 @@ def _find_user_by_token(token):
     return None
 
 
+logger = logging.getLogger(__name__)
+
+
 def login_required(function):
     @wraps(function)
     def wrapper(*args, **kwargs):
@@ -54,13 +61,13 @@ def login_required(function):
             token = request.cookies.get(SCHOOL_COOKIE)
             from_cookie = bool(token)
         if not token:
-            return jsonify({"error": "Unauthorized - Token missing"}), 401
+            return jsonify({"error": "Unauthorized - Token missing", "error_code": "SESSION_MISSING"}), 401
 
         try:
             user = _find_user_by_token(token)
 
             if user is None:
-                return jsonify({"error": "Invalid token"}), 401
+                return jsonify({"error": "Invalid token", "error_code": "SESSION_NOT_FOUND"}), 401
 
             expires_at = getattr(user, "token_expires_at", None)
             if expires_at is not None and datetime.utcnow() > expires_at:
@@ -68,7 +75,19 @@ def login_required(function):
                 user.auth_token = None
                 user.token_expires_at = None
                 db.session.commit()
-                return jsonify({"error": "Session expired, please log in again"}), 401
+                return jsonify({"error": "You were signed out because you were inactive. Please sign in again.", "error_code": "SESSION_EXPIRED"}), 401
+
+            # Absolute limit: however active the person is, a session ends after SESSION_MAX_HOURS.
+            started = getattr(user, "session_started_at", None)
+            if started is not None and datetime.utcnow() - started > timedelta(hours=SESSION_MAX_HOURS):
+                user.auth_token = None
+                user.token_expires_at = None
+                user.session_started_at = None
+                db.session.commit()
+                return jsonify({
+                    "error": "Your session reached its maximum length. Please sign in again.",
+                    "error_code": "SESSION_MAX_LENGTH",
+                }), 401
 
             if str(getattr(user, "status", "Active")).lower() != "active":
                 return jsonify({"error": "Account inactive"}), 403
@@ -79,9 +98,8 @@ def login_required(function):
 
             # Sliding expiry: any authenticated activity extends the
             if hasattr(user, "token_expires_at"):
-                user.token_expires_at = datetime.utcnow() + timedelta(
-                    hours=TOKEN_EXPIRY_HOURS
-                )
+                from utils.session_policy import idle_deadline
+                user.token_expires_at = idle_deadline(user)
                 db.session.commit()
 
             request.user = user
@@ -99,8 +117,12 @@ def login_required(function):
                 request.user_type = None
 
         except Exception:
+            # An internal fault (for example a database column that is missing for this school)
+            # is a server error, not a sign-out. Reporting it as 401 made the app sign users out
+            # again and again.
             db.session.rollback()
-            return jsonify({"error": "Unable to validate authentication token"}), 401
+            logger.exception("Authentication check failed with an internal error")
+            return jsonify({"error": "Unable to validate your session right now. Try again shortly.", "error_code": "AUTH_INTERNAL_ERROR"}), 500
 
         return function(*args, **kwargs)
 

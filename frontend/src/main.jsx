@@ -1,4 +1,5 @@
 import React from "react";
+import "./lib/toastDedupe";
 import ReactDOM from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import App from "./App";
@@ -10,6 +11,7 @@ import { schoolDisplayName } from "./lib/schoolProfile";
 
 // Tailwind is now compiled at build time via @tailwindcss/vite (see
 import "./css/theme.css";
+import "./css/field-theme.css";
 // Self-hosted from the bootstrap-icons npm package (already a dependency
 import "bootstrap-icons/font/bootstrap-icons.css";
 

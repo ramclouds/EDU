@@ -534,7 +534,37 @@ export function useDeveloperDashboard() {
     disable: (password, code) => call("DELETE", "/2fa", { password, code }),
   };
 
+  // ---- Per-school database connection (bring your own database) ----
+  // One helper for every action. Returns { ok, body, error }. Toasts the error here,
+  // and the success message when the caller passes one.
+  const dbRequest = useCallback(
+    async (schoolId, method, sub, payload, successMessage) => {
+      const r = await call(method, `/schools/${schoolId}/db-connection${sub || ""}`, payload);
+      if (!r.ok) {
+        if (!r.unauthorized) toast.error(r.error || "Request failed");
+        return { ok: false, error: r.error, body: r.body || null, unauthorized: r.unauthorized };
+      }
+      if (successMessage) toast.success(successMessage);
+      return { ok: true, body: r.body };
+    },
+    [call],
+  );
+
+  // Test a school's own database before the school exists (create wizard).
+  // Returns { ok, report, error }. Nothing is saved.
+  const preflightDatabase = useCallback(
+    async (settings) => {
+      const r = await call("POST", "/database-preflight", settings);
+      return r.ok
+        ? { ok: true, message: r.body.message, report: null }
+        : { ok: false, error: r.error, report: r.body?.report || null, unauthorized: r.unauthorized };
+    },
+    [call],
+  );
+
   return {
+    dbRequest,
+    preflightDatabase,
     twoFactor,
     savePlan,
     loadSettings,

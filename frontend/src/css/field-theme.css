@@ -1,0 +1,466 @@
+/*
+ * Field theme: premium form controls for every dashboard.
+ *
+ * Applies only inside an element with the .field-theme class (each dashboard
+ * root has it), so login and public pages keep their own styling.
+ *
+ * Two layers, on purpose:
+ *  - Visual properties (border, background, radius, focus ring) use a selector
+ *    with class-level specificity, so one look wins over ad-hoc border and
+ *    rounding utilities on individual fields.
+ *  - Size and spacing use :where() (zero specificity), so existing width and
+ *    padding utilities such as w-64, px-2 or sm:col-span-2 still decide layout.
+ */
+
+/* ---------- text-like inputs ---------- */
+.field-theme input:where(:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="hidden"])),
+.field-theme select,
+.field-theme textarea {
+  border: 1px solid #dfe3ea;
+  border-radius: 0.875rem;
+  background-color: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+  transition:
+    border-color 180ms ease,
+    box-shadow 180ms ease,
+    background-color 180ms ease,
+    transform 180ms ease;
+  outline: none;
+}
+
+:where(.field-theme) input:where(:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="hidden"])) {
+  min-height: 2.75rem;
+  padding: 0.625rem 0.875rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+
+:where(.field-theme) textarea {
+  min-height: 6rem;
+  padding: 0.75rem 0.875rem;
+  font-size: 0.875rem;
+  line-height: 1.5rem;
+  resize: vertical;
+}
+
+:where(.field-theme) select {
+  min-height: 2.75rem;
+  padding: 0.625rem 2.5rem 0.625rem 0.875rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%236366f1' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M4 6l4 4 4-4'/></svg>");
+  background-repeat: no-repeat;
+  background-position: right 0.875rem center;
+  background-size: 0.875rem;
+}
+
+.field-theme input::placeholder,
+.field-theme textarea::placeholder {
+  color: #9aa3b2;
+  opacity: 1;
+}
+
+/* hover: a soft indigo edge */
+.field-theme input:where(:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="hidden"])):hover:not(:disabled):not(:focus),
+.field-theme select:hover:not(:disabled):not(:focus),
+.field-theme textarea:hover:not(:disabled):not(:focus) {
+  border-color: #c7d2fe;
+  box-shadow: 0 2px 6px rgba(99, 102, 241, 0.08);
+}
+
+/* focus: indigo ring with a gentle lift */
+.field-theme input:where(:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="hidden"])):focus,
+.field-theme select:focus,
+.field-theme textarea:focus {
+  border-color: #6366f1;
+  box-shadow:
+    0 0 0 4px rgba(99, 102, 241, 0.16),
+    0 6px 16px -6px rgba(99, 102, 241, 0.35);
+}
+
+/* invalid: only after the user has interacted with the field */
+.field-theme input:user-invalid,
+.field-theme textarea:user-invalid,
+.field-theme [aria-invalid="true"] {
+  border-color: #f43f5e;
+}
+
+.field-theme input:user-invalid:focus,
+.field-theme textarea:user-invalid:focus,
+.field-theme [aria-invalid="true"]:focus {
+  box-shadow: 0 0 0 4px rgba(244, 63, 94, 0.14);
+}
+
+/* disabled and read-only */
+.field-theme :is(input, select, textarea):disabled {
+  background-color: #f5f7fa;
+  color: #9aa3b2;
+  border-color: #e7eaf0;
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+.field-theme :is(input, textarea):read-only:not(:disabled) {
+  background-color: #f8fafc;
+}
+
+/* ---------- date and time ---------- */
+.field-theme input[type="date"],
+.field-theme input[type="datetime-local"],
+.field-theme input[type="time"],
+.field-theme input[type="month"] {
+  color-scheme: light;
+  cursor: pointer;
+}
+
+:where(.field-theme) input[type="date"],
+:where(.field-theme) input[type="datetime-local"],
+:where(.field-theme) input[type="time"],
+:where(.field-theme) input[type="month"] {
+  padding-right: 0.75rem;
+}
+
+.field-theme input[type="date"]::-webkit-calendar-picker-indicator,
+.field-theme input[type="datetime-local"]::-webkit-calendar-picker-indicator,
+.field-theme input[type="month"]::-webkit-calendar-picker-indicator {
+  opacity: 0.55;
+  cursor: pointer;
+  border-radius: 0.375rem;
+  padding: 0.25rem;
+  transition: opacity 150ms ease, background-color 150ms ease;
+}
+
+.field-theme input[type="date"]::-webkit-calendar-picker-indicator:hover,
+.field-theme input[type="datetime-local"]::-webkit-calendar-picker-indicator:hover {
+  opacity: 1;
+  background-color: rgba(99, 102, 241, 0.1);
+}
+
+/* ---------- number: hide spinners, keep the field clean ---------- */
+.field-theme input[type="number"]::-webkit-outer-spin-button,
+.field-theme input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.field-theme input[type="number"] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+/* ---------- checkbox and radio ---------- */
+.field-theme input[type="checkbox"],
+.field-theme input[type="radio"] {
+  accent-color: #4f46e5;
+  width: 1.05rem;
+  height: 1.05rem;
+  margin: 0;
+  cursor: pointer;
+  vertical-align: middle;
+}
+
+.field-theme input[type="checkbox"]:focus-visible,
+.field-theme input[type="radio"]:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 4px rgba(99, 102, 241, 0.2);
+  border-radius: 0.3rem;
+}
+
+.field-theme input[type="checkbox"]:disabled,
+.field-theme input[type="radio"]:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+/* ---------- range ---------- */
+.field-theme input[type="range"] {
+  accent-color: #6366f1;
+  cursor: pointer;
+}
+
+/* ---------- file ---------- */
+.field-theme input[type="file"] {
+  font-size: 0.8125rem;
+  color: #475569;
+  cursor: pointer;
+}
+
+.field-theme input[type="file"]::file-selector-button {
+  margin-right: 0.75rem;
+  padding: 0.45rem 0.9rem;
+  border: none;
+  border-radius: 0.6rem;
+  background: linear-gradient(135deg, #6366f1, #8b5cf6);
+  color: #ffffff;
+  font-weight: 600;
+  cursor: pointer;
+  transition: filter 150ms ease;
+}
+
+.field-theme input[type="file"]::file-selector-button:hover {
+  filter: brightness(1.08);
+}
+
+/* ---------- keyboard focus on controls that are not fields ---------- */
+.field-theme button:focus-visible,
+.field-theme a:focus-visible {
+  outline: 2px solid #6366f1;
+  outline-offset: 2px;
+  border-radius: 0.6rem;
+}
+
+/* ---------- dark theme (the dark class is set on <html>) ---------- */
+.dark .field-theme {
+  color-scheme: dark;
+}
+
+.dark .field-theme input:where(:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="hidden"])),
+.dark .field-theme select,
+.dark .field-theme textarea {
+  background-color: #0f172a;
+  border-color: #334155;
+  color: #f1f5f9;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+.dark .field-theme input::placeholder,
+.dark .field-theme textarea::placeholder {
+  color: #64748b;
+}
+
+.dark .field-theme select {
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23a5b4fc' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M4 6l4 4 4-4'/></svg>");
+}
+
+.dark .field-theme input:where(:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="hidden"])):hover:not(:disabled):not(:focus),
+.dark .field-theme select:hover:not(:disabled):not(:focus),
+.dark .field-theme textarea:hover:not(:disabled):not(:focus) {
+  border-color: #4f46e5;
+  box-shadow: 0 2px 8px rgba(79, 70, 229, 0.18);
+}
+
+.dark .field-theme input:where(:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="hidden"])):focus,
+.dark .field-theme select:focus,
+.dark .field-theme textarea:focus {
+  border-color: #818cf8;
+  box-shadow:
+    0 0 0 4px rgba(129, 140, 248, 0.22),
+    0 6px 18px -6px rgba(129, 140, 248, 0.45);
+}
+
+.dark .field-theme :is(input, select, textarea):disabled {
+  background-color: #1e293b;
+  border-color: #293548;
+  color: #64748b;
+  box-shadow: none;
+}
+
+.dark .field-theme input[type="date"]::-webkit-calendar-picker-indicator,
+.dark .field-theme input[type="datetime-local"]::-webkit-calendar-picker-indicator {
+  filter: invert(0.85);
+}
+
+.dark .field-theme input[type="file"] {
+  color: #cbd5e1;
+}
+
+/* =====================================================================
+ * Dashboard design scale. Applies to every dashboard (they all carry the
+ * .field-theme class on their root). Text sizes, headings and buttons read
+ * the same in every section. Utility classes still control spacing and
+ * layout. Stat numbers (large h2 with text-2xl) and icon-only buttons keep
+ * their own sizes.
+ * ===================================================================== */
+
+/* ---------- headings ---------- */
+.field-theme h1 {
+  font-size: 1.75rem;
+  line-height: 2.25rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+/* Section titles */
+.field-theme h2:not([class*="text-2xl"]):not([class*="text-3xl"]):not([class*="text-4xl"]) {
+  font-size: 1.125rem;
+  line-height: 1.6rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+/* Page titles inside a gradient banner are larger than section titles */
+.field-theme [class*="bg-gradient"] h2:not([class*="text-2xl"]):not([class*="text-3xl"]):not([class*="text-4xl"]) {
+  font-size: 1.375rem;
+  line-height: 1.85rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+/* Subsection titles */
+.field-theme h3 {
+  font-size: 0.9375rem;
+  line-height: 1.4rem;
+  font-weight: 600;
+}
+
+/* ---------- labels ---------- */
+.field-theme label {
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.25rem;
+}
+
+/* ---------- text buttons: one height, one size, one radius ---------- */
+.field-theme button:not(:has(> i:only-child)) {
+  min-height: 2.5rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+  border-radius: 0.75rem;
+  padding-inline: 1rem;
+  padding-block: 0.5rem;
+  letter-spacing: 0.005em;
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease,
+    box-shadow 160ms ease,
+    transform 160ms ease,
+    filter 160ms ease;
+}
+
+/* Icon-only buttons: consistent radius and motion, size left to the utilities */
+.field-theme button:has(> i:only-child) {
+  border-radius: 0.75rem;
+  transition: background-color 160ms ease, color 160ms ease, transform 160ms ease;
+}
+
+/* Premium touch for primary (gradient or solid indigo) buttons */
+.field-theme button[class*="bg-gradient-to-r"],
+.field-theme button[class*="bg-indigo-600"] {
+  box-shadow: 0 8px 18px -8px rgba(79, 70, 229, 0.55);
+}
+
+.field-theme button[class*="bg-gradient-to-r"]:hover:not(:disabled),
+.field-theme button[class*="bg-indigo-600"]:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.field-theme button:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.field-theme button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+  box-shadow: none;
+}
+
+.field-theme button:focus-visible {
+  outline: 2px solid #6366f1;
+  outline-offset: 2px;
+}
+
+/* ---------- dark theme: the same scale, nothing else changes ---------- */
+.dark .field-theme button:disabled {
+  opacity: 0.45;
+}
+
+/* =====================================================================
+ * Sidebar and top bar, shared by every dashboard. These rules only change how they look:
+ * menu items, names and links are unchanged.
+ * ===================================================================== */
+
+.field-theme aside {
+  background: linear-gradient(180deg, #ffffff 0%, #f7f9ff 100%);
+  border-right: 1px solid rgba(15, 23, 42, 0.06);
+  box-shadow: 0 18px 40px -28px rgba(15, 23, 42, 0.35);
+}
+
+.dark .field-theme aside {
+  background: linear-gradient(180deg, #0f172a 0%, #111b31 100%);
+  border-right-color: rgba(148, 163, 184, 0.12);
+}
+
+/* Group titles (MAIN, FINANCE, HR ...) */
+.field-theme aside p[class*="uppercase"] {
+  letter-spacing: 0.08em;
+  font-size: 0.6875rem;
+  font-weight: 700;
+}
+
+/* Menu items */
+.field-theme aside nav button,
+.field-theme aside nav a {
+  border-radius: 0.75rem;
+  font-weight: 500;
+  transition:
+    background-color 180ms ease,
+    color 180ms ease,
+    box-shadow 180ms ease,
+    transform 180ms ease;
+}
+
+.field-theme aside nav button:hover:not(:disabled),
+.field-theme aside nav a:hover {
+  transform: translateX(2px);
+}
+
+/* The current item: any menu button that carries a strong colour class */
+.field-theme aside nav button[class*="bg-indigo-600"],
+.field-theme aside nav button[class*="bg-indigo-500"],
+.field-theme aside nav button[class*="bg-gradient-to-r"],
+.field-theme aside nav a[class*="bg-indigo-600"],
+.field-theme aside nav a[class*="bg-gradient-to-r"] {
+  font-weight: 600;
+  box-shadow: 0 10px 22px -12px rgba(79, 70, 229, 0.7);
+}
+
+/* Top bar: a soft glass strip that stays on top while the page scrolls */
+.field-theme header.sticky {
+  backdrop-filter: saturate(160%) blur(14px);
+  -webkit-backdrop-filter: saturate(160%) blur(14px);
+  box-shadow: 0 14px 34px -24px rgba(15, 23, 42, 0.4);
+}
+
+.field-theme header.sticky h1,
+.field-theme header.sticky h2 {
+  letter-spacing: -0.01em;
+}
+
+/* Focus rings stay visible on every menu item and icon button */
+.field-theme aside button:focus-visible,
+.field-theme aside a:focus-visible {
+  outline: 2px solid #6366f1;
+  outline-offset: 2px;
+}
+
+/* =====================================================================
+ * Cards and body text, shared by every dashboard. Dialogs and overlays are not restyled.
+ * ===================================================================== */
+
+/* Cards: one border and one shadow everywhere */
+.field-theme [class*="rounded-2xl"][class*="border"]:not([class*="fixed"]) {
+  border-color: rgba(148, 163, 184, 0.28);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 10px 26px -20px rgba(15, 23, 42, 0.28);
+}
+
+.dark .field-theme [class*="rounded-2xl"][class*="border"]:not([class*="fixed"]) {
+  border-color: rgba(148, 163, 184, 0.14);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+}
+
+/* Body text reads the same in every section */
+.field-theme p {
+  line-height: 1.6;
+}
+
+/* Money and counts line up in tables */
+.field-theme table td,
+.field-theme table th {
+  font-variant-numeric: tabular-nums;
+}

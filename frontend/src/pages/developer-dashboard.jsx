@@ -2,11 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useDeveloperDashboard } from "../controllers/Developer/useDeveloperDashboard";
 import { APP_NAME, FILE_BASE_URL } from "../config/appConfig";
 import CreateTenantWizard from "../components/developer/CreateTenantWizard";
-import TenantDomains from "../components/developer/TenantDomains";
-import TenantDatabase from "../components/developer/TenantDatabase";
-import SchoolBrandingEditor from "../components/developer/SchoolBrandingEditor";
-import SchoolMailPanel from "../components/developer/SchoolMailPanel";
-import PlanEditor from "../components/developer/PlanEditor";
+import SchoolSettings from "../components/developer/SchoolSettings";
 import EmailCenter from "../components/developer/EmailCenter";
 import DeveloperSettings from "../components/developer/DeveloperSettings";
 import ProfileModal from "../components/ProfileModal";
@@ -114,21 +110,17 @@ function SchoolLogoManager({ detail, api, busy, onChanged }) {
 
 function SchoolDetail({ schoolId, listRow, api, onClose, onChanged }) {
   const [tab, setTab] = useState("overview");
+  const [settingsSection, setSettingsSection] = useState("general");
   const [detail, setDetail] = useState(null);
   const [activity, setActivity] = useState([]);
   const [busy, setBusy] = useState(false);
-  const [edit, setEdit] = useState(null);
   const [resetFor, setResetFor] = useState(null);
-  const [subPlan, setSubPlan] = useState("Basic");
-  const [subEnd, setSubEnd] = useState("");
-  const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
   const [newPassword, setNewPassword] = useState("");
 
   const reload = async () => {
     const [d, a] = await Promise.all([api.loadSchoolDetail(schoolId), api.loadActivity(schoolId)]);
     setDetail(d);
     setActivity(a);
-    setEdit(d ? { name: d.name, contact_email: d.contact_email || "", contact_phone: d.contact_phone || "", address: d.address || "" } : null);
   };
   useEffect(() => { reload(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [schoolId]);
 
@@ -154,6 +146,7 @@ function SchoolDetail({ schoolId, listRow, api, onClose, onChanged }) {
     <button
       type="button"
       onClick={() => setTab(key)}
+      aria-current={tab === key ? "page" : undefined}
       className={`px-3 py-2 text-sm font-medium ${tab === key ? "border-b-2 border-indigo-500 text-indigo-600 dark:text-indigo-300" : "text-gray-500 dark:text-gray-400"}`}
     >
       {label}
@@ -165,35 +158,26 @@ function SchoolDetail({ schoolId, listRow, api, onClose, onChanged }) {
       <div className={`${card} h-full w-full max-w-xl overflow-y-auto rounded-none`} onClick={(e) => e.stopPropagation()}>
         <div className="sticky top-0 z-10 border-b border-gray-100 bg-white p-5 dark:border-slate-700 dark:bg-slate-800">
           <div className="flex items-start justify-between gap-3">
-            <div>
-              <h2 className="text-lg font-semibold text-gray-800 dark:text-gray-100">{detail.name}</h2>
-              <p className="font-mono text-xs text-gray-500">{detail.school_code} · database {detail.database_name}</p>
+            <div className="min-w-0">
+              <h2 className="truncate text-lg font-semibold text-gray-800 dark:text-gray-100">{detail.name}</h2>
+              <p className="font-mono text-xs text-gray-500">{detail.school_code}</p>
               {detail.login_url && (
-                <p className="mt-1 text-xs text-gray-500">Login: <a href={detail.login_url} target="_blank" rel="noreferrer" className="font-mono text-indigo-600 hover:underline dark:text-indigo-400">{detail.login_url}</a></p>
-              )}
-              {detail.api_url && (
-                <p className="text-xs text-gray-500">API: <span className="font-mono">{detail.api_url}</span></p>
+                <p className="mt-1 truncate text-xs text-gray-500">Login: <a href={detail.login_url} target="_blank" rel="noreferrer" className="font-mono text-indigo-600 hover:underline dark:text-indigo-400">{detail.login_url}</a></p>
               )}
             </div>
             <button type="button" onClick={onClose} className={btn}>Close</button>
           </div>
           <div className="mt-3 flex gap-1 border-b border-gray-100 dark:border-slate-700">
             {tabBtn("overview", "Overview")}
+            {tabBtn("settings", "Settings")}
             {tabBtn("admins", `Admins (${detail.admins.length})`)}
             {tabBtn("activity", "Activity")}
-            {tabBtn("actions", "Actions")}
           </div>
         </div>
 
         <div className="space-y-5 p-5">
           {tab === "overview" && (
             <>
-              <SchoolLogoManager detail={detail} api={api} busy={busy} onChanged={() => { reload(); onChanged(); }} />
-              <TenantDatabase schoolId={detail.id} api={api} />
-              <TenantDomains schoolId={detail.id} api={api} />
-              <PlanEditor schoolId={detail.id} school={detail} api={api} onSaved={reload} />
-              <SchoolBrandingEditor schoolId={detail.id} schoolName={detail.name} api={api} />
-              <SchoolMailPanel schoolId={detail.id} schoolName={detail.name} api={api} />
               <div className="flex flex-wrap items-center gap-2">
                 <span className={`rounded-full px-2.5 py-1 text-xs font-medium ${STATUS_STYLES[detail.status] || ""}`}>{detail.status}</span>
                 <span className="rounded-full bg-gray-100 px-2.5 py-1 text-xs dark:bg-slate-700 dark:text-gray-200">{detail.plan}</span>
@@ -202,19 +186,30 @@ function SchoolDetail({ schoolId, listRow, api, onClose, onChanged }) {
               {detail.trial_days_left !== null && (
                 <p className="text-sm text-gray-600 dark:text-gray-300">Trial: <strong>{detail.trial_days_left} day(s) left</strong> (ends {fmtDate(detail.trial_ends_at)})</p>
               )}
-              <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+              <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
                 <div><dt className="text-xs text-gray-400">Contact email</dt><dd>{detail.contact_email || "—"}</dd></div>
-                <div><dt className="text-xs text-gray-400">Country/Region</dt><dd>{detail.country || "—"}</dd></div>
-                <div><dt className="text-xs text-gray-400">Created by</dt><dd>{detail.created_by || "—"}</dd></div>
                 <div><dt className="text-xs text-gray-400">Contact phone</dt><dd>{detail.contact_phone || "—"}</dd></div>
-                <div className="col-span-2"><dt className="text-xs text-gray-400">Address</dt><dd>{detail.address || "—"}</dd></div>
+                <div className="sm:col-span-2"><dt className="text-xs text-gray-400">Address</dt><dd>{detail.address || "—"}</dd></div>
+                <div><dt className="text-xs text-gray-400">Country/Region</dt><dd>{detail.country || "—"}</dd></div>
                 <div><dt className="text-xs text-gray-400">Onboarded</dt><dd>{fmtDate(detail.created_at)}</dd></div>
                 <div><dt className="text-xs text-gray-400">Subscription ends</dt><dd>{fmtDate(detail.subscription_ends_at)}</dd></div>
+                <div><dt className="text-xs text-gray-400">Created by</dt><dd>{detail.created_by || "—"}</dd></div>
                 <div><dt className="text-xs text-gray-400">Students</dt><dd>{detail.student_count}</dd></div>
                 <div><dt className="text-xs text-gray-400">Staff</dt><dd>{detail.staff_count}</dd></div>
               </dl>
-              <div className="space-y-3">
-              </div>
+
+              <button
+                type="button"
+                onClick={() => { setSettingsSection("database"); setTab("settings"); }}
+                className="flex w-full items-center justify-between gap-3 rounded-xl border border-gray-100 p-3 text-left transition hover:border-indigo-300 dark:border-slate-700"
+              >
+                <span>
+                  <span className="block text-xs text-gray-400">Data location</span>
+                  <span className="block text-sm font-medium text-gray-800 dark:text-gray-100">Platform server · database <span className="font-mono">{detail.database_name}</span></span>
+                </span>
+                <span className="text-xs font-medium text-indigo-600 dark:text-indigo-300">Manage →</span>
+              </button>
+
               <div className="flex flex-wrap gap-2">
                 <CopyButton text={detail.school_code} label="Copy school code" />
                 {detail.login_url && <CopyButton text={detail.login_url} label="Copy login URL" />}
@@ -222,6 +217,21 @@ function SchoolDetail({ schoolId, listRow, api, onClose, onChanged }) {
                 <CopyButton text={detail.database_name || ""} label="Copy database name" />
               </div>
             </>
+          )}
+
+          {tab === "settings" && (
+            <SchoolSettings
+              schoolId={detail.id}
+              detail={detail}
+              api={api}
+              busy={busy}
+              act={act}
+              reload={reload}
+              onChanged={() => { reload(); onChanged(); }}
+              section={settingsSection}
+              onSection={setSettingsSection}
+              logo={<SchoolLogoManager detail={detail} api={api} busy={busy} onChanged={() => { reload(); onChanged(); }} />}
+            />
           )}
 
           {tab === "admins" && (
@@ -273,68 +283,6 @@ function SchoolDetail({ schoolId, listRow, api, onClose, onChanged }) {
             </div>
           )}
 
-          {tab === "actions" && edit && (
-            <div className="space-y-6">
-              <section className="space-y-3">
-                <h3 className="text-sm font-semibold text-gray-700 dark:text-gray-200">Subscription</h3>
-                <p className="text-sm text-gray-600 dark:text-gray-300">
-                  Status <strong>{detail.status}</strong> · plan <strong>{detail.plan}</strong>
-                  {detail.subscription_ends_at ? <> · paid until <strong>{fmtDate(detail.subscription_ends_at)}</strong></> : " · no paid subscription"}
-                </p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <label className="text-sm font-medium">Plan
-                    <select className={input} value={subPlan} onChange={(e) => setSubPlan(e.target.value)}>
-                      {["Basic", "Pro", "Enterprise"].map((p) => <option key={p}>{p}</option>)}
-                    </select>
-                  </label>
-                  <label className="text-sm font-medium">Subscription ends
-                    <input type="date" min={tomorrow} className={input} value={subEnd} onChange={(e) => setSubEnd(e.target.value)} />
-                  </label>
-                </div>
-                <div className="flex justify-end">
-                  <button type="button" disabled={busy || !subEnd} className={primary}
-                    onClick={() => act(() => api.activateSubscription(schoolId, subPlan, subEnd))}>
-                    Activate or renew subscription
-                  </button>
-                </div>
-              </section>
-              <section className="space-y-3">
-                <h3 className="text-sm font-semibold text-gray-700 dark:text-gray-200">Lifecycle</h3>
-                {!detail.subscription_ends_at && (
-                  <div className="flex flex-wrap gap-2">
-                    {[7, 14, 30].map((d) => (
-                      <button key={d} type="button" disabled={busy} className={btn} onClick={() => act(() => api.extendTrial(schoolId, d))}>+{d} days trial</button>
-                    ))}
-                  </div>
-                )}
-                <div className="flex flex-wrap gap-2">
-                  {detail.status === "Suspended"
-                    ? <button type="button" disabled={busy} className={btn} onClick={() => act(() => api.setSchoolStatus(schoolId, "reactivate"))}>Reactivate</button>
-                    : <button type="button" disabled={busy} className={btn} onClick={() => act(() => api.setSchoolStatus(schoolId, "suspend"))}>Suspend</button>}
-                  {!detail.is_archived && (
-                    <button type="button" disabled={busy} className={btn} onClick={() => { if (window.confirm("Archive this school? Its users will be locked out.")) act(() => api.setSchoolStatus(schoolId, "archive")); }}>Archive</button>
-                  )}
-                </div>
-              </section>
-              <section className="space-y-3">
-                <h3 className="text-sm font-semibold text-gray-700 dark:text-gray-200">School details</h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <label className="text-sm font-medium">Name
-                    <input className={input} value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} />
-                  </label>
-                  <label className="text-sm font-medium">Contact email
-                    <input className={input} value={edit.contact_email} onChange={(e) => setEdit({ ...edit, contact_email: e.target.value })} />
-                  </label>
-                  <label className="text-sm font-medium">Contact phone
-                    <input className={input} value={edit.contact_phone} onChange={(e) => setEdit({ ...edit, contact_phone: e.target.value })} />
-                  </label>
-                </div>
-                <div className="flex justify-end">
-                  <button type="button" disabled={busy} className={primary} onClick={() => act(() => api.updateSchool(schoolId, { ...edit }))}>Save changes</button>
-                </div>
-              </section>
-            </div>
-          )}
         </div>
       </div>
     </div>
@@ -463,7 +411,7 @@ export default function DeveloperDashboard() {
   };
 
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-slate-900">
+    <div className="field-theme min-h-screen bg-gray-50 dark:bg-slate-900">
       <header className="sticky top-0 z-30 border-b border-gray-100 bg-white/90 backdrop-blur dark:border-slate-700 dark:bg-slate-800/90">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-6 py-3">
           <div className="flex items-center gap-3">

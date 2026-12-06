@@ -137,25 +137,25 @@ def effective_mail_config(school_id):
     return None, None
 
 
-def _send_one(row, to, subject, body):
+def _send_one(row, to, subject, body, attachments=None):
     """Send one message with the given stored settings. Returns (ok, error)."""
     cfg = {
         "host": row.host, "port": row.port, "security": row.security, "username": row.username or "",
         "from_name": row.from_name or "", "from_email": row.from_email, "reply_to": row.reply_to or "",
     }
     password = decrypt(row.password_enc) if row.password_enc else ""
-    results = send_batch(cfg, password, [{"to": to, "subject": subject, "body": body}])
+    results = send_batch(cfg, password, [{"to": to, "subject": subject, "body": body, "attachments": attachments}])
     return results[0]["ok"], results[0]["error"]
 
 
-def send_school_notification(school_id, to, subject, body):
-    """For future notifications sent on behalf of a school. Returns (ok, error)."""
+def send_school_notification(school_id, to, subject, body, attachments=None):
+    """Send a message on behalf of a school, optionally with attachments. Returns (ok, error)."""
     with platform_scope():
         row, _scope = effective_mail_config(school_id)
         if row is None:
             return False, "No email server is set up for this school or the platform."
         try:
-            return _send_one(row, to, subject, body)
+            return _send_one(row, to, subject, body, attachments)
         except (MailError, SecretKeyMissing) as exc:
             return False, str(exc)
 

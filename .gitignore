@@ -1,0 +1,16 @@
+# Secrets: never commit or share these
+.env
+.env.*
+!.env.example
+*.pem
+dbca-*/
+
+# Python
+__pycache__/
+*.pyc
+venv/
+.venv/
+
+# Node
+node_modules/
+dist/

@@ -159,8 +159,18 @@ export function useAdminDashboard(activeSection, setActiveSection) {
         // 🐛 BUGFIX: `loading` was initialized to `true` and never set to
         fetchNotifications().finally(() => setLoading(false));
 
-        const interval = setInterval(fetchNotifications, 15000); // refresh every 15 sec
-        return () => clearInterval(interval);
+        // Refresh each minute, skip while the tab is hidden, and refresh when it is shown again.
+        const interval = setInterval(() => {
+            if (!document.hidden) fetchNotifications();
+        }, 60000);
+        const onVisible = () => {
+            if (!document.hidden) fetchNotifications();
+        };
+        document.addEventListener("visibilitychange", onVisible);
+        return () => {
+            clearInterval(interval);
+            document.removeEventListener("visibilitychange", onVisible);
+        };
     }, []);
 
     // MARK AS READ FUNCTION
@@ -295,7 +305,9 @@ export function useAdminDashboard(activeSection, setActiveSection) {
     useEffect(() => {
         fetchNotices();
 
-        const interval = setInterval(fetchNotices, 30000);
+        const interval = setInterval(() => {
+            if (!document.hidden) fetchNotices();
+        }, 60000);
         return () => clearInterval(interval);
     }, []);
 

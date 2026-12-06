@@ -48,8 +48,15 @@ function apiRootFromAddress() {
   return null;
 }
 
-const API_ROOT =
-  import.meta.env.VITE_API_BASE_URL || apiRootFromAddress() || "http://localhost:5000";
+// Development without a configured domain: call the API through this same origin. The Vite
+// proxy forwards /api to the backend and keeps the school's address in the Host header, so
+// the school's session cookie is first-party and the school is found from its address.
+const DEV_SAME_ORIGIN =
+  import.meta.env.DEV && !TENANT_BASE_DOMAIN && !import.meta.env.VITE_API_BASE_URL;
+
+const API_ROOT = DEV_SAME_ORIGIN
+  ? ""
+  : import.meta.env.VITE_API_BASE_URL || apiRootFromAddress() || "http://localhost:5000";
 
 export const BASE_URL = API_VERSION ? `${API_ROOT}/${API_VERSION}` : `${API_ROOT}/api`;
 export const FILE_BASE_URL = API_ROOT;
