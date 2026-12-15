@@ -140,6 +140,36 @@ def _external_engine(database_name, override):
         return engine
 
 
+# Schema checks that have passed (or are being retried) for each school database.
+_schema_checked = set()
+_schema_retry_at = {}
+SCHEMA_RETRY_SECONDS = 60
+
+
+def _check_school_schema(database_name, engine):
+    """Make sure a school database has its tables and columns. Runs until it succeeds.
+
+    A failure is logged and retried after SCHEMA_RETRY_SECONDS, instead of being
+    treated as done for the life of the process.
+    """
+    if database_name in _schema_checked:
+        return
+    if time.monotonic() < _schema_retry_at.get(database_name, 0):
+        return
+    try:
+        from utils.schema_guard import ensure_tenant
+
+        ensure_tenant(engine)
+        _schema_checked.add(database_name)
+        _schema_retry_at.pop(database_name, None)
+    except Exception:
+        _schema_retry_at[database_name] = time.monotonic() + SCHEMA_RETRY_SECONDS
+        logging.getLogger(__name__).exception(
+            "Could not check or create the schema of school database %s; retrying in %d seconds",
+            database_name, SCHEMA_RETRY_SECONDS,
+        )
+
+
 def tenant_engine(database_name):
     """Engine for one school's database (cached, one per school).
 
@@ -163,13 +193,8 @@ def tenant_engine(database_name):
                 max_overflow=int(os.getenv("TENANT_MAX_OVERFLOW", "5")),
             )
             _engines[database_name] = engine
-            try:
-                from utils.schema_guard import ensure_tenant
-
-                ensure_tenant(engine)
-            except Exception:
-                logging.getLogger(__name__).exception("Could not check the school database columns")
-        return engine
+    _check_school_schema(database_name, engine)
+    return engine
 
 
 
@@ -542,7 +567,7 @@ def ensure_tenant_schema(engine, dry_run=False):
     missing = [t for t in tables if t.name not in existing]
     result["created_tables"] = [t.name for t in missing]
     if missing and not dry_run:
-        db.metadata.create_all(bind=engine, tables=missing)
+        db.metadata.create_all(bind=engine, tables=missing, checkfirst=False)
 
     quote = engine.dialect.identifier_preparer.quote
     for table in tables:
@@ -562,6 +587,32 @@ def ensure_tenant_schema(engine, dry_run=False):
                     conn.execute(sa.text(f"ALTER TABLE {quote(table.name)} ADD COLUMN {ddl}"))
             result["added_columns"].append(label)
     return result
+
+
+def create_missing_tables(engine, tables):
+    """Create the given tables and every table they reference, parents first.
+
+    Existing tables are skipped. This prevents creating a child table (for example
+    rbac_school_session_timeouts) before its parent (rbac_roles) exists, which MySQL
+    rejects with error 1824 "Failed to open the referenced table".
+    """
+    from utils.auth import db
+
+    wanted = set()
+    stack = list(tables)
+    while stack:
+        table = stack.pop()
+        if table.name in wanted:
+            continue
+        wanted.add(table.name)
+        for fk in table.foreign_keys:
+            stack.append(fk.column.table)
+    ordered = [t for t in db.metadata.sorted_tables if t.name in wanted]
+    existing = set(sa.inspect(engine).get_table_names())
+    missing = [t for t in ordered if t.name not in existing]
+    if missing:
+        # checkfirst=False: the existence check above already ran in one query
+        db.metadata.create_all(bind=engine, tables=missing, checkfirst=False)
 
 
 # ----------------------------------------------------------------- provisioning
@@ -595,11 +646,10 @@ def create_school_database_schema(school_snapshot):
     engine = tenant_engine(database_name)
 
     # 2. schema: every table except the platform-only ones
-    tables = [
+    create_missing_tables(engine, [
         t for t in db.metadata.sorted_tables
         if t.name not in PLATFORM_ONLY_TABLES
-    ]
-    db.metadata.create_all(bind=engine, tables=tables)
+    ])
 
     # 3. copy of this school's own row, so school_id foreign keys resolve
     columns = {c.name for c in School.__table__.columns}
@@ -650,6 +700,8 @@ def drop_school_database(database_name):
         return
     with _engines_lock:
         engine = _engines.pop(database_name, None)
+        _schema_checked.discard(database_name)
+        _schema_retry_at.pop(database_name, None)
     if engine is not None:
         engine.dispose()
     server = create_engine(_platform_url(None), pool_pre_ping=True)

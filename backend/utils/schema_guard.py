@@ -46,12 +46,15 @@ def _auto_upgrade():
 
 def _missing_columns(engine, wanted):
     insp = inspect(engine)
+    existing_tables = set(insp.get_table_names())  # one query for all tables
+    column_cache = {}
     missing = []
     for table, column, definition in wanted:
-        if not insp.has_table(table):
+        if table not in existing_tables:
             continue  # the table itself is created by its own setup
-        names = {c["name"] for c in insp.get_columns(table)}
-        if column not in names:
+        if table not in column_cache:
+            column_cache[table] = {c["name"] for c in insp.get_columns(table)}
+        if column not in column_cache[table]:
             missing.append((table, column, definition))
     return missing
 
@@ -93,10 +96,18 @@ def ensure_platform(engine):
 
 
 def ensure_tenant(engine):
-    """Run for a school's database. Adds missing columns and creates the new per-school timeout table."""
-    _apply(engine, _missing_columns(engine, TENANT_COLUMNS), "A school database")
-    from utils.people_profile import StaffBankAccount
-    from utils.rolePermissionManagement import RBACSchoolSessionTimeout
+    """Run for a school's database. Creates missing tables, then adds missing columns.
 
-    RBACSchoolSessionTimeout.__table__.create(bind=engine, checkfirst=True)
-    StaffBankAccount.__table__.create(bind=engine, checkfirst=True)
+    Tables are created first, parents before children, so a new or incomplete school
+    database never tries to add rbac_school_session_timeouts before rbac_roles exists.
+    """
+    from utils.people_profile import StaffBankAccount
+    from utils.rolePermissionManagement import RBACRole, RBACSchoolSessionTimeout
+    from utils.tenant_routing import create_missing_tables
+
+    create_missing_tables(engine, [
+        RBACRole.__table__,
+        RBACSchoolSessionTimeout.__table__,
+        StaffBankAccount.__table__,
+    ])
+    _apply(engine, _missing_columns(engine, TENANT_COLUMNS), "A school database")
