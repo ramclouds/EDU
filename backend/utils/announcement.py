@@ -22,7 +22,7 @@ class Notice(db.Model):
         db.Integer, db.ForeignKey("schools.id"), nullable=True, index=True
     )
     title = db.Column(db.String(255), nullable=False)
-    description = db.Column(db.Text, nullable=False)
+    description = db.Column(db.String(4000), nullable=False)
 
     category = db.Column(
         db.Enum(

@@ -185,7 +185,7 @@ class BookCategory(db.Model):
     )
 
     description = db.Column(
-        db.Text,
+        db.String(4000),
         nullable=True,
     )
 
@@ -268,7 +268,7 @@ class BookCategory(db.Model):
         if include_book_count:
             data["total_books"] = Book.query.filter(
                 Book.category_id == self.id,
-                Book.is_deleted.is_(False),
+                (Book.is_deleted == False),
             ).count()
 
         return data
@@ -304,7 +304,7 @@ class BookAuthor(db.Model):
     )
 
     biography = db.Column(
-        db.Text,
+        db.String(4000),
         nullable=True,
     )
 
@@ -381,7 +381,7 @@ class BookAuthor(db.Model):
         if include_book_count:
             data["total_books"] = Book.query.filter(
                 Book.author_id == self.id,
-                Book.is_deleted.is_(False),
+                (Book.is_deleted == False),
             ).count()
 
         return data
@@ -483,7 +483,7 @@ class Book(db.Model):
     )
 
     description = db.Column(
-        db.Text,
+        db.String(4000),
         nullable=True,
     )
 
@@ -1209,7 +1209,7 @@ def validate_category_payload(payload, category=None):
         duplicate_query = BookCategory.query.filter(
             BookCategory.school_id == current_school_id(),
             func.lower(BookCategory.name) == name.lower(),
-            BookCategory.is_deleted.is_(False),
+            (BookCategory.is_deleted == False),
         )
 
         if category:
@@ -1271,12 +1271,12 @@ class LibraryCategoryListAPI(MethodView):
                     Book,
                     db.and_(
                         Book.category_id == BookCategory.id,
-                        Book.is_deleted.is_(False),
+                        (Book.is_deleted == False),
                         Book.school_id == current_school_id(),
                     ),
                 )
                 .filter(
-                    BookCategory.is_deleted.is_(False),
+                    (BookCategory.is_deleted == False),
                     BookCategory.school_id == current_school_id(),
                 )
                 .group_by(BookCategory.id)
@@ -1331,26 +1331,26 @@ class LibraryCategoryListAPI(MethodView):
                 categories.append(item)
 
             total_categories = BookCategory.query.filter(
-                BookCategory.is_deleted.is_(False)
+                (BookCategory.is_deleted == False)
             ).count()
 
             active_categories = BookCategory.query.filter(
-                BookCategory.is_deleted.is_(False),
+                (BookCategory.is_deleted == False),
                 BookCategory.status == "Active",
             ).count()
 
             inactive_categories = BookCategory.query.filter(
-                BookCategory.is_deleted.is_(False),
+                (BookCategory.is_deleted == False),
                 BookCategory.status == "Inactive",
             ).count()
 
             assigned_books = Book.query.filter(
-                Book.is_deleted.is_(False),
+                (Book.is_deleted == False),
                 Book.category_id.isnot(None),
             ).count()
 
             uncategorized_books = Book.query.filter(
-                Book.is_deleted.is_(False),
+                (Book.is_deleted == False),
                 Book.category_id.is_(None),
             ).count()
 
@@ -1522,7 +1522,7 @@ class LibraryCategoryDetailAPI(MethodView):
         category = BookCategory.query.filter(
             BookCategory.school_id == current_school_id(),
             BookCategory.id == category_id,
-            BookCategory.is_deleted.is_(False),
+            (BookCategory.is_deleted == False),
         ).first()
 
         if not category:
@@ -1556,7 +1556,7 @@ class LibraryCategoryDetailAPI(MethodView):
         category = BookCategory.query.filter(
             BookCategory.school_id == current_school_id(),
             BookCategory.id == category_id,
-            BookCategory.is_deleted.is_(False),
+            (BookCategory.is_deleted == False),
         ).first()
 
         if not category:
@@ -1683,7 +1683,7 @@ class LibraryCategoryDetailAPI(MethodView):
         category = BookCategory.query.filter(
             BookCategory.school_id == current_school_id(),
             BookCategory.id == category_id,
-            BookCategory.is_deleted.is_(False),
+            (BookCategory.is_deleted == False),
         ).first()
 
         if not category:
@@ -1705,7 +1705,7 @@ class LibraryCategoryDetailAPI(MethodView):
 
             assigned_book_count = Book.query.filter(
                 Book.category_id == category.id,
-                Book.is_deleted.is_(False),
+                (Book.is_deleted == False),
             ).count()
 
             if assigned_book_count > 0 and not force:
@@ -1728,7 +1728,7 @@ class LibraryCategoryDetailAPI(MethodView):
             if force and assigned_book_count > 0:
                 Book.query.filter(
                     Book.category_id == category.id,
-                    Book.is_deleted.is_(False),
+                    (Book.is_deleted == False),
                 ).update(
                     {
                         Book.category_id: None,
@@ -1788,7 +1788,7 @@ class LibraryCategoryStatusAPI(MethodView):
         category = BookCategory.query.filter(
             BookCategory.school_id == current_school_id(),
             BookCategory.id == category_id,
-            BookCategory.is_deleted.is_(False),
+            (BookCategory.is_deleted == False),
         ).first()
 
         if not category:
@@ -1866,7 +1866,7 @@ class LibraryCategoryOptionsAPI(MethodView):
 
         categories = (
             BookCategory.query.filter(
-                BookCategory.is_deleted.is_(False),
+                (BookCategory.is_deleted == False),
                 BookCategory.status == "Active",
             )
             .order_by(
@@ -1904,7 +1904,7 @@ def get_student_academic_details(student):
         db.session.query(StudentAcademicRecord)
         .filter(
             StudentAcademicRecord.student_id == student.id,
-            StudentAcademicRecord.is_current.is_(True),
+            (StudentAcademicRecord.is_current == True),
         )
         .order_by(StudentAcademicRecord.id.desc())
         .first()
@@ -2238,7 +2238,7 @@ def validate_author_payload(payload, author=None):
         duplicate_query = BookAuthor.query.filter(
             BookAuthor.school_id == current_school_id(),
             func.lower(BookAuthor.name) == name.lower(),
-            BookAuthor.is_deleted.is_(False),
+            (BookAuthor.is_deleted == False),
         )
 
         if author:
@@ -2301,12 +2301,12 @@ class LibraryAuthorListAPI(MethodView):
                     Book,
                     db.and_(
                         Book.author_id == BookAuthor.id,
-                        Book.is_deleted.is_(False),
+                        (Book.is_deleted == False),
                         Book.school_id == current_school_id(),
                     ),
                 )
                 .filter(
-                    BookAuthor.is_deleted.is_(False),
+                    (BookAuthor.is_deleted == False),
                     BookAuthor.school_id == current_school_id(),
                 )
                 .group_by(BookAuthor.id)
@@ -2364,21 +2364,21 @@ class LibraryAuthorListAPI(MethodView):
                 authors.append(item)
 
             total_authors = BookAuthor.query.filter(
-                BookAuthor.is_deleted.is_(False)
+                (BookAuthor.is_deleted == False)
             ).count()
 
             active_authors = BookAuthor.query.filter(
-                BookAuthor.is_deleted.is_(False),
+                (BookAuthor.is_deleted == False),
                 BookAuthor.status == "Active",
             ).count()
 
             inactive_authors = BookAuthor.query.filter(
-                BookAuthor.is_deleted.is_(False),
+                (BookAuthor.is_deleted == False),
                 BookAuthor.status == "Inactive",
             ).count()
 
             assigned_books = Book.query.filter(
-                Book.is_deleted.is_(False),
+                (Book.is_deleted == False),
                 Book.author_id.isnot(None),
             ).count()
 
@@ -2387,7 +2387,7 @@ class LibraryAuthorListAPI(MethodView):
                 for row in (
                     db.session.query(BookAuthor.country)
                     .filter(
-                        BookAuthor.is_deleted.is_(False),
+                        (BookAuthor.is_deleted == False),
                         BookAuthor.country.isnot(None),
                         BookAuthor.country != "",
                     )
@@ -2559,7 +2559,7 @@ class LibraryAuthorDetailAPI(MethodView):
         author = BookAuthor.query.filter(
             BookAuthor.school_id == current_school_id(),
             BookAuthor.id == author_id,
-            BookAuthor.is_deleted.is_(False),
+            (BookAuthor.is_deleted == False),
         ).first()
 
         if not author:
@@ -2593,7 +2593,7 @@ class LibraryAuthorDetailAPI(MethodView):
         author = BookAuthor.query.filter(
             BookAuthor.school_id == current_school_id(),
             BookAuthor.id == author_id,
-            BookAuthor.is_deleted.is_(False),
+            (BookAuthor.is_deleted == False),
         ).first()
 
         if not author:
@@ -2726,7 +2726,7 @@ class LibraryAuthorDetailAPI(MethodView):
         author = BookAuthor.query.filter(
             BookAuthor.school_id == current_school_id(),
             BookAuthor.id == author_id,
-            BookAuthor.is_deleted.is_(False),
+            (BookAuthor.is_deleted == False),
         ).first()
 
         if not author:
@@ -2748,7 +2748,7 @@ class LibraryAuthorDetailAPI(MethodView):
 
             assigned_books = Book.query.filter(
                 Book.author_id == author.id,
-                Book.is_deleted.is_(False),
+                (Book.is_deleted == False),
             ).count()
 
             if assigned_books > 0 and not force:
@@ -2771,7 +2771,7 @@ class LibraryAuthorDetailAPI(MethodView):
             if assigned_books > 0:
                 Book.query.filter(
                     Book.author_id == author.id,
-                    Book.is_deleted.is_(False),
+                    (Book.is_deleted == False),
                 ).update(
                     {
                         Book.author_id: None,
@@ -2847,7 +2847,7 @@ class LibraryAuthorStatusAPI(MethodView):
         author = BookAuthor.query.filter(
             BookAuthor.school_id == current_school_id(),
             BookAuthor.id == author_id,
-            BookAuthor.is_deleted.is_(False),
+            (BookAuthor.is_deleted == False),
         ).first()
 
         if not author:
@@ -2927,7 +2927,7 @@ class LibraryAuthorOptionsAPI(MethodView):
 
         authors = (
             BookAuthor.query.filter(
-                BookAuthor.is_deleted.is_(False),
+                (BookAuthor.is_deleted == False),
                 BookAuthor.status == "Active",
             )
             .order_by(BookAuthor.name.asc())
@@ -3223,7 +3223,7 @@ class LibraryBookListAPI(MethodView):
             ).lower()
 
             query = Book.query.filter(
-                Book.is_deleted.is_(False),
+                (Book.is_deleted == False),
                 Book.school_id == current_school_id(),
             )
 
@@ -3327,20 +3327,20 @@ class LibraryBookListAPI(MethodView):
 
             books = [book.to_dict() for book in pagination.items]
 
-            total_books = Book.query.filter(Book.is_deleted.is_(False)).count()
+            total_books = Book.query.filter((Book.is_deleted == False)).count()
 
             available_books = Book.query.filter(
-                Book.is_deleted.is_(False),
+                (Book.is_deleted == False),
                 Book.status == "Available",
             ).count()
 
             unavailable_books = Book.query.filter(
-                Book.is_deleted.is_(False),
+                (Book.is_deleted == False),
                 Book.status == "Unavailable",
             ).count()
 
             inactive_books = Book.query.filter(
-                Book.is_deleted.is_(False),
+                (Book.is_deleted == False),
                 Book.status == "Inactive",
             ).count()
 
@@ -3351,7 +3351,7 @@ class LibraryBookListAPI(MethodView):
                         0,
                     )
                 )
-                .filter(Book.is_deleted.is_(False))
+                .filter((Book.is_deleted == False))
                 .scalar()
             )
 
@@ -3362,7 +3362,7 @@ class LibraryBookListAPI(MethodView):
                         0,
                     )
                 )
-                .filter(Book.is_deleted.is_(False))
+                .filter((Book.is_deleted == False))
                 .scalar()
             )
 
@@ -3441,7 +3441,7 @@ class LibraryBookListAPI(MethodView):
             if book_data["author_id"]:
                 author = BookAuthor.query.filter(
                     BookAuthor.id == book_data["author_id"],
-                    BookAuthor.is_deleted.is_(False),
+                    (BookAuthor.is_deleted == False),
                     BookAuthor.status == "Active",
                 ).first()
 
@@ -3453,7 +3453,7 @@ class LibraryBookListAPI(MethodView):
             if book_data["category_id"]:
                 category = BookCategory.query.filter(
                     BookCategory.id == book_data["category_id"],
-                    BookCategory.is_deleted.is_(False),
+                    (BookCategory.is_deleted == False),
                     BookCategory.status == "Active",
                 ).first()
 
@@ -3466,7 +3466,7 @@ class LibraryBookListAPI(MethodView):
                 existing_isbn = Book.query.filter(
                     Book.school_id == current_school_id(),
                     func.lower(Book.isbn) == book_data["isbn"].lower(),
-                    Book.is_deleted.is_(False),
+                    (Book.is_deleted == False),
                 ).first()
 
                 if existing_isbn:
@@ -3610,7 +3610,7 @@ class LibraryBookOptionsAPI(MethodView):
         try:
             categories = (
                 BookCategory.query.filter(
-                    BookCategory.is_deleted.is_(False),
+                    (BookCategory.is_deleted == False),
                     BookCategory.status == "Active",
                 )
                 .order_by(
@@ -3622,7 +3622,7 @@ class LibraryBookOptionsAPI(MethodView):
 
             authors = (
                 BookAuthor.query.filter(
-                    BookAuthor.is_deleted.is_(False),
+                    (BookAuthor.is_deleted == False),
                     BookAuthor.status == "Active",
                 )
                 .order_by(BookAuthor.name.asc())
@@ -3952,7 +3952,7 @@ class LibraryStudentsAPI(MethodView):
                     StudentAcademicRecord,
                     and_(
                         StudentAcademicRecord.student_id == Student.id,
-                        StudentAcademicRecord.is_current.is_(True),
+                        (StudentAcademicRecord.is_current == True),
                     ),
                 )
                 .outerjoin(
@@ -4027,11 +4027,7 @@ class LibraryStudentsAPI(MethodView):
                 normalized_class = class_name_filter.replace(" ", "").lower()
 
                 class_expression = func.lower(
-                    func.concat(
-                        Division.division_name,
-                        "-",
-                        Section.section_name,
-                    )
+                    (Division.division_name + "-" + Section.section_name)
                 )
 
                 query = query.filter(class_expression == normalized_class)
@@ -4264,7 +4260,7 @@ class LibraryBookDetailAPI(MethodView):
         book = Book.query.filter(
             Book.school_id == current_school_id(),
             Book.id == book_id,
-            Book.is_deleted.is_(False),
+            (Book.is_deleted == False),
         ).first()
 
         if not book:
@@ -4298,7 +4294,7 @@ class LibraryBookDetailAPI(MethodView):
         book = Book.query.filter(
             Book.school_id == current_school_id(),
             Book.id == book_id,
-            Book.is_deleted.is_(False),
+            (Book.is_deleted == False),
         ).first()
 
         if not book:
@@ -4340,7 +4336,7 @@ class LibraryBookDetailAPI(MethodView):
             if book_data["author_id"]:
                 author = BookAuthor.query.filter(
                     BookAuthor.id == book_data["author_id"],
-                    BookAuthor.is_deleted.is_(False),
+                    (BookAuthor.is_deleted == False),
                     BookAuthor.status == "Active",
                 ).first()
 
@@ -4352,7 +4348,7 @@ class LibraryBookDetailAPI(MethodView):
             if book_data["category_id"]:
                 category = BookCategory.query.filter(
                     BookCategory.id == book_data["category_id"],
-                    BookCategory.is_deleted.is_(False),
+                    (BookCategory.is_deleted == False),
                     BookCategory.status == "Active",
                 ).first()
 
@@ -4366,7 +4362,7 @@ class LibraryBookDetailAPI(MethodView):
                     Book.school_id == current_school_id(),
                     func.lower(Book.isbn) == book_data["isbn"].lower(),
                     Book.id != book.id,
-                    Book.is_deleted.is_(False),
+                    (Book.is_deleted == False),
                 ).first()
 
                 if existing_isbn:
@@ -4464,7 +4460,7 @@ class LibraryBookDetailAPI(MethodView):
         book = Book.query.filter(
             Book.school_id == current_school_id(),
             Book.id == book_id,
-            Book.is_deleted.is_(False),
+            (Book.is_deleted == False),
         ).first()
 
         if not book:
@@ -4541,7 +4537,7 @@ class LibraryBookStatusAPI(MethodView):
         book = Book.query.filter(
             Book.school_id == current_school_id(),
             Book.id == book_id,
-            Book.is_deleted.is_(False),
+            (Book.is_deleted == False),
         ).first()
 
         if not book:
@@ -5560,7 +5556,7 @@ class LibraryMembersAPI(MethodView):
                     Admin,
                     "is_deleted",
                 ):
-                    admin_query = admin_query.filter(Admin.is_deleted.is_(False))
+                    admin_query = admin_query.filter((Admin.is_deleted == False))
 
                 if status_filter:
                     admin_query = admin_query.filter(
@@ -5684,7 +5680,7 @@ class LibraryMembersAPI(MethodView):
                 "staff",
             }:
                 staff_query = NonTeachingStaff.query.filter(
-                    NonTeachingStaff.is_deleted.is_(False)
+                    (NonTeachingStaff.is_deleted == False)
                 )
 
                 if status_filter:
@@ -5847,7 +5843,7 @@ class LibraryMembersAPI(MethodView):
             staff_departments = (
                 db.session.query(NonTeachingStaff.department)
                 .filter(
-                    NonTeachingStaff.is_deleted.is_(False),
+                    (NonTeachingStaff.is_deleted == False),
                     NonTeachingStaff.department.isnot(None),
                     NonTeachingStaff.department != "",
                 )
@@ -6456,7 +6452,7 @@ class LibraryCirculationOptionsAPI(MethodView):
                     model,
                     "is_deleted",
                 ):
-                    query = query.filter(model.is_deleted.is_(False))
+                    query = query.filter((model.is_deleted == False))
 
                 if hasattr(model, "status"):
                     query = query.filter(model.status == "Active")
@@ -6529,7 +6525,7 @@ class LibraryCirculationOptionsAPI(MethodView):
                     )
 
             book_query = Book.query.filter(
-                Book.is_deleted.is_(False),
+                (Book.is_deleted == False),
                 Book.status == "Available",
                 Book.available_copies > 0,
             )
@@ -7231,7 +7227,7 @@ class LibraryCirculationAPI(MethodView):
                 Book.query.filter(
                     Book.school_id == current_school_id(),
             Book.id == book_id,
-                    Book.is_deleted.is_(False),
+                    (Book.is_deleted == False),
                 )
                 .with_for_update()
                 .first()
@@ -10451,7 +10447,7 @@ class LibraryReportsAPI(MethodView):
 
             # BOOK STATISTICS
 
-            total_titles = Book.query.filter(Book.is_deleted.is_(False)).count()
+            total_titles = Book.query.filter((Book.is_deleted == False)).count()
 
             book_copy_stats = (
                 db.session.query(
@@ -10464,7 +10460,7 @@ class LibraryReportsAPI(MethodView):
                         0,
                     ),
                 )
-                .filter(Book.is_deleted.is_(False))
+                .filter((Book.is_deleted == False))
                 .first()
             )
 
@@ -10730,10 +10726,10 @@ class LibraryReportsAPI(MethodView):
                     Book,
                     and_(
                         Book.category_id == BookCategory.id,
-                        Book.is_deleted.is_(False),
+                        (Book.is_deleted == False),
                     ),
                 )
-                .filter(BookCategory.is_deleted.is_(False))
+                .filter((BookCategory.is_deleted == False))
                 .group_by(
                     BookCategory.id,
                     BookCategory.name,
@@ -11020,7 +11016,7 @@ class LibraryDashboardAPI(MethodView):
                         0,
                     ),
                 )
-                .filter(Book.is_deleted.is_(False))
+                .filter((Book.is_deleted == False))
                 .first()
             )
 
@@ -11096,7 +11092,7 @@ class LibraryDashboardAPI(MethodView):
 
             total_staff = (
                 NonTeachingStaff.query.filter(
-                    NonTeachingStaff.is_deleted.is_(False)
+                    (NonTeachingStaff.is_deleted == False)
                 ).count()
                 if hasattr(
                     NonTeachingStaff,
@@ -11106,7 +11102,7 @@ class LibraryDashboardAPI(MethodView):
             )
 
             total_admins = (
-                Admin.query.filter(Admin.is_deleted.is_(False)).count()
+                Admin.query.filter((Admin.is_deleted == False)).count()
                 if hasattr(
                     Admin,
                     "is_deleted",
@@ -11378,7 +11374,7 @@ class LibraryDashboardAPI(MethodView):
             recent_activity = activities[:10]
 
             # RECENTLY ADDED BOOKS
-            recent_books_query = Book.query.filter(Book.is_deleted.is_(False))
+            recent_books_query = Book.query.filter((Book.is_deleted == False))
 
             if hasattr(
                 Book,
@@ -11543,7 +11539,7 @@ class StudentLibraryCatalogAPI(MethodView):
             )
 
             query = Book.query.filter(
-                Book.is_deleted.is_(False),
+                (Book.is_deleted == False),
                 Book.status != "Inactive",
             )
 
@@ -11612,7 +11608,7 @@ class StudentLibraryCatalogAPI(MethodView):
 
             categories = (
                 BookCategory.query.filter(
-                    BookCategory.is_deleted.is_(False),
+                    (BookCategory.is_deleted == False),
                     BookCategory.status == "Active",
                 )
                 .order_by(BookCategory.name.asc())
@@ -11621,7 +11617,7 @@ class StudentLibraryCatalogAPI(MethodView):
 
             authors = (
                 BookAuthor.query.filter(
-                    BookAuthor.is_deleted.is_(False),
+                    (BookAuthor.is_deleted == False),
                     BookAuthor.status == "Active",
                 )
                 .order_by(BookAuthor.name.asc())

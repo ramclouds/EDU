@@ -41,7 +41,7 @@ class SmtpSettings(db.Model):
     port = db.Column(db.Integer, nullable=False, default=587)
     security = db.Column(db.String(10), nullable=False, default="starttls")
     username = db.Column(db.String(200))
-    password_enc = db.Column(db.Text)  # encrypted with SMTP_ENCRYPTION_KEY, never plain text
+    password_enc = db.Column(db.String(4000))  # encrypted with SMTP_ENCRYPTION_KEY, never plain text
     from_name = db.Column(db.String(100))
     from_email = db.Column(db.String(254), nullable=False)
     reply_to = db.Column(db.String(254))
@@ -56,7 +56,7 @@ class MailBroadcast(db.Model):
 
     id = db.Column(db.Integer, primary_key=True)
     subject = db.Column(db.String(150), nullable=False)
-    body = db.Column(db.Text, nullable=False)
+    body = db.Column(db.String(4000), nullable=False)
     audience = db.Column(db.String(20), nullable=False)  # "all" or "selected"
     status = db.Column(db.String(20), nullable=False, default="queued")  # queued, sending, done
     total = db.Column(db.Integer, nullable=False, default=0)
@@ -422,7 +422,7 @@ class BroadcastAPI(MethodView):
                 ids = [int(i) for i in (data.get("school_ids") or []) if str(i).isdigit()]
                 if not ids:
                     return jsonify({"error": "Choose at least one school."}), 400
-                schools = School.query.filter(School.id.in_(ids), School.is_archived.is_(False)).all()
+                schools = School.query.filter(School.id.in_(ids), (School.is_archived == False)).all()
             if not schools:
                 return jsonify({"error": "No matching schools."}), 400
             if len(schools) > MAX_BROADCAST_SCHOOLS:

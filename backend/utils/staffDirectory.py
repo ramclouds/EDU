@@ -142,7 +142,7 @@ class AdminStaffListAPI(MethodView):
             # ---------------- NON-TEACHING STAFF ----------------
             if Staff is not None and category in ("", "all", "non-teaching"):
                 query = Staff.query.filter(
-                    Staff.is_deleted.is_(False), Staff.school_id == school_id
+                    (Staff.is_deleted == False), Staff.school_id == school_id
                 )
 
                 if search:
@@ -165,7 +165,7 @@ class AdminStaffListAPI(MethodView):
             # ---------------- ADMINS ----------------
             if category in ("", "all", "admin"):
                 query = Admin.query.filter(
-                    Admin.is_deleted.is_(False), Admin.school_id == school_id
+                    (Admin.is_deleted == False), Admin.school_id == school_id
                 )
 
                 if search:

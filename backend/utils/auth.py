@@ -1,4 +1,4 @@
-from sqlalchemy import event
+from sqlalchemy import event, func
 import os
 from flask import request, jsonify, g
 from flask.views import MethodView
@@ -28,7 +28,7 @@ class TwoFactorColumns:
     """Authenticator app (TOTP) settings for a user. Shared by every user type, so the same
     two-step sign-in works for admins, teachers, students and staff."""
 
-    totp_secret = db.Column(db.Text)  # encrypted (see utils/totp.seal_secret)
+    totp_secret = db.Column(db.String(4000))  # encrypted (see utils/totp.seal_secret)
     totp_enabled = db.Column(db.Boolean, nullable=False, default=False, server_default="0")
     totp_last_counter = db.Column(db.BigInteger)
     # When this sign-in began. A session also ends after SESSION_MAX_HOURS, however active it is.
@@ -81,7 +81,7 @@ class Admin(TwoFactorColumns, db.Model):
     username = db.Column(db.String(50), unique=True, nullable=False, index=True)
 
     # ================= ADDRESS =================
-    address = db.Column(db.Text)
+    address = db.Column(db.String(4000))
     city = db.Column(db.String(100))
     state = db.Column(db.String(100))
     country = db.Column(db.String(100), default="India")
@@ -108,7 +108,7 @@ class Admin(TwoFactorColumns, db.Model):
     )
     designation = db.Column(db.String(100))
     department = db.Column(db.String(100))
-    permissions = db.Column(db.Text)
+    permissions = db.Column(db.String(4000))
     access_level = db.Column(db.String(50), default="Full Control")
 
     # ================= PROFESSIONAL =================
@@ -154,7 +154,7 @@ class Admin(TwoFactorColumns, db.Model):
     actions_count = db.Column(db.Integer, default=0)
     last_action = db.Column(db.String(255))
     # ================= MEDICAL =================
-    medical_condition = db.Column(db.Text)
+    medical_condition = db.Column(db.String(4000))
     # ================= EMERGENCY =================
     emergency_name = db.Column(db.String(100))
     emergency_relation = db.Column(db.String(50))
@@ -302,15 +302,15 @@ class Student(TwoFactorColumns, db.Model):
     date_of_birth = db.Column(db.Date)
     blood_group = db.Column(db.Enum("A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"))
 
-    address = db.Column(db.Text)
+    address = db.Column(db.String(4000))
 
     # 🎓 ACADEMIC
     admission_date = db.Column(db.Date)
     previous_school = db.Column(db.String(150))
 
     # 🏥 MEDICAL
-    medical_conditions = db.Column(db.Text)
-    allergies = db.Column(db.Text)
+    medical_conditions = db.Column(db.String(4000))
+    allergies = db.Column(db.String(4000))
 
     # ⚙️ SYSTEM
     role = db.Column(db.Enum("student", "teacher", "admin"), nullable=False)
@@ -348,7 +348,7 @@ class Teacher(TwoFactorColumns, db.Model):
     blood_group = db.Column(db.String(5))
 
     # 📍 ADDRESS
-    address = db.Column(db.Text)
+    address = db.Column(db.String(4000))
     city = db.Column(db.String(50))
     state = db.Column(db.String(50))
     pincode = db.Column(db.String(10))
@@ -374,7 +374,7 @@ class Teacher(TwoFactorColumns, db.Model):
     attendance_percentage = db.Column(db.Float, default=0)
 
     # 🩺 MEDICAL
-    medical_condition = db.Column(db.Text)
+    medical_condition = db.Column(db.String(4000))
 
     # 🚨 EMERGENCY
     emergency_name = db.Column(db.String(100))
@@ -394,19 +394,22 @@ class Teacher(TwoFactorColumns, db.Model):
 
 
 # LOGIN CLASS
+def _lookup(model, field, value, **extra):
+    """Case-insensitive match. MySQL's collation did this implicitly; Oracle does not."""
+    return model.query.filter(func.lower(getattr(model, field)) == value.strip().lower()).filter_by(**extra)
+
+
 def _find_login_user(identifier, school_filter):
     """The user with this email/username in the school database now selected."""
     return (
-        Student.query.filter_by(email=identifier, **school_filter).first()
-        or Teacher.query.filter_by(email=identifier, **school_filter).first()
-        or Teacher.query.filter_by(username=identifier, **school_filter).first()
-        or Admin.query.filter_by(email=identifier, **school_filter).first()
-        or Admin.query.filter_by(username=identifier, **school_filter).first()
-        or NonTeachingStaff.query.filter_by(
-            email=identifier, is_deleted=False, **school_filter
+        _lookup(Student, "email", identifier, **school_filter).first()
+        or _lookup(Teacher, "email", identifier, **school_filter).first()
+        or _lookup(Teacher, "username", identifier, **school_filter).first()
+        or _lookup(Admin, "email", identifier, **school_filter).first()
+        or _lookup(Admin, "username", identifier, **school_filter).first()
+        or _lookup(NonTeachingStaff, "email", identifier, is_deleted=False, **school_filter
         ).first()
-        or NonTeachingStaff.query.filter_by(
-            username=identifier, is_deleted=False, **school_filter
+        or _lookup(NonTeachingStaff, "username", identifier, is_deleted=False, **school_filter
         ).first()
     )
 
@@ -448,7 +451,7 @@ class Login(MethodView):
             school_pk = None
             if school_code:
                 with platform_scope():
-                    school = School.query.filter_by(school_code=school_code).first()
+                    school = School.query.filter(func.lower(School.school_code) == school_code.strip().lower()).first()
                     if not school:
                         return jsonify({"error": "Invalid school code"}), 401
                     if school.refresh_status():
@@ -914,7 +917,7 @@ class NonTeachingStaff(TwoFactorColumns, db.Model):
 
     # ================= ADDRESS =================
     address = db.Column(
-        db.Text,
+        db.String(4000),
         nullable=True,
     )
 
@@ -1019,7 +1022,7 @@ class NonTeachingStaff(TwoFactorColumns, db.Model):
 
     # ================= MEDICAL =================
     medical_condition = db.Column(
-        db.Text,
+        db.String(4000),
         nullable=True,
     )
 
