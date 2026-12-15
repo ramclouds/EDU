@@ -445,7 +445,7 @@ def share_report(payload, school_name):
 
     in_app = 0
     if payload.get("notify_in_app", True):
-        seniors = Admin.query.filter(Admin.admin_type == "Super Admin", Admin.is_deleted.is_(False)).all()
+        seniors = Admin.query.filter(Admin.admin_type == "Super Admin", (Admin.is_deleted == False)).all()
         for admin in seniors:
             create_notification(
                 user_id=admin.id, role="admin",

@@ -72,8 +72,8 @@ def build_overview(school_id):
     students_total = _count(sc(Student))
     teachers_active = _count(sc(Teacher).filter(Teacher.status == "Active"))
     teachers_total = _count(sc(Teacher))
-    staff_active = _count(sc(NonTeachingStaff).filter(NonTeachingStaff.is_deleted.is_(False), NonTeachingStaff.status == "Active"))
-    admins_active = _count(sc(Admin).filter(Admin.is_deleted.is_(False), Admin.status == "Active"))
+    staff_active = _count(sc(NonTeachingStaff).filter((NonTeachingStaff.is_deleted == False), NonTeachingStaff.status == "Active"))
+    admins_active = _count(sc(Admin).filter((Admin.is_deleted == False), Admin.status == "Active"))
 
     # ---------- attendance today ----------
     stu_rows = (db.session.query(AttendanceRecord.status, func.count(AttendanceRecord.id))
@@ -115,23 +115,23 @@ def build_overview(school_id):
     }
 
     # ---------- academics ----------
-    current_batch = sc(Batch).filter(Batch.is_current.is_(True)).first()
+    current_batch = sc(Batch).filter((Batch.is_current == True)).first()
     exams = sc(Exam)
     academics = {
         "current_batch": current_batch.batch_name if current_batch else None,
         "classes": _count(sc(AcademicClass)),
         "subjects": _count(sc(Subject)),
         "exams_total": _count(exams),
-        "exams_verified": _count(exams.filter(Exam.is_verified.is_(True))),
-        "exams_published": _count(exams.filter(Exam.is_published.is_(True))),
-        "exams_awaiting_verification": _count(exams.filter(Exam.is_verified.is_(False))),
+        "exams_verified": _count(exams.filter((Exam.is_verified == True))),
+        "exams_published": _count(exams.filter((Exam.is_published == True))),
+        "exams_awaiting_verification": _count(exams.filter((Exam.is_verified == False))),
     }
 
     # ---------- exam performance: the latest published exams ----------
     from utils.academic import ExamResult, ExamSubject
 
     exam_performance = []
-    recent_exams = exams.filter(Exam.is_published.is_(True)).order_by(Exam.id.desc()).limit(8).all()
+    recent_exams = exams.filter((Exam.is_published == True)).order_by(Exam.id.desc()).limit(8).all()
     for exam in recent_exams:
         configs = {c.subject_id: c for c in sc(ExamSubject).filter(ExamSubject.exam_id == exam.id).all()}
         results = sc(ExamResult).filter(ExamResult.exam_id == exam.id).all()
@@ -157,12 +157,12 @@ def build_overview(school_id):
         })
 
     # ---------- library ----------
-    books = sc(Book).filter(Book.is_deleted.is_(False))
+    books = sc(Book).filter((Book.is_deleted == False))
     issued_open = sc(BookIssue).filter(BookIssue.return_date.is_(None))
     library = {
         "titles": _count(books),
         "copies": int(db.session.query(func.coalesce(func.sum(Book.total_copies), 0)).filter(
-            Book.school_id == school_id, Book.is_deleted.is_(False)).scalar() or 0),
+            Book.school_id == school_id, (Book.is_deleted == False)).scalar() or 0),
         "issued_now": _count(issued_open),
         "overdue": _count(issued_open.filter(BookIssue.due_date < today)),
         "due_in_3_days": _count(issued_open.filter(BookIssue.due_date >= today, BookIssue.due_date <= today + timedelta(days=3))),
@@ -189,14 +189,14 @@ def build_overview(school_id):
     }
 
     # ---------- notices, events, assignments, timetable, assets ----------
-    notices = sc(Notice).filter(Notice.is_active.is_(True))
+    notices = sc(Notice).filter((Notice.is_active == True))
     events_upcoming = sc(Event).filter(Event.event_date >= today, Event.event_date <= in_30).order_by(Event.event_date.asc())
     next_events = [{"title": e.title, "date": e.event_date.isoformat(), "category": e.category}
                    for e in events_upcoming.limit(3).all()]
     assignments_due = sc(Assignment).filter(Assignment.due_date >= today, Assignment.due_date <= in_7)
-    assets_q = sc(Asset).filter(Asset.is_deleted.is_(False))
+    assets_q = sc(Asset).filter((Asset.is_deleted == False))
     asset_status = {s or "Unknown": n for s, n in db.session.query(Asset.status, func.count(Asset.id)).filter(
-        Asset.school_id == school_id, Asset.is_deleted.is_(False)).group_by(Asset.status).all()}
+        Asset.school_id == school_id, (Asset.is_deleted == False)).group_by(Asset.status).all()}
     communication = {
         "active_notices": _count(notices),
         "notices_last_7_days": _count(notices.filter(Notice.created_at >= week_ago)),

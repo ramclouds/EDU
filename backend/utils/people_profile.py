@@ -45,7 +45,7 @@ class StaffBankAccount(db.Model):
     record_id = db.Column(db.Integer, nullable=False)
     bank_name = db.Column(db.String(120))
     account_holder = db.Column(db.String(120))
-    account_number_enc = db.Column(db.Text)
+    account_number_enc = db.Column(db.String(4000))
     account_last4 = db.Column(db.String(4))
     ifsc = db.Column(db.String(20))
     branch = db.Column(db.String(120))
@@ -83,7 +83,7 @@ def _salary_block(record_type, record_id):
             SalaryStructure.school_id == current_school_id(),
             SalaryStructure.record_type == record_type,
             SalaryStructure.record_id == record_id,
-            SalaryStructure.is_current.is_(True),
+            (SalaryStructure.is_current == True),
         )
         .order_by(SalaryStructure.effective_from.desc())
         .first()
