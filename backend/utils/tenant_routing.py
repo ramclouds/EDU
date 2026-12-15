@@ -56,6 +56,7 @@ DB_NAME_RE = re.compile(r"^[a-z0-9_]{1,64}$")
 PLATFORM_ONLY_TABLES = {
     "developers", "developer_audit_logs", "school_domains", "school_branding",
     "smtp_settings", "mail_broadcasts", "mail_deliveries", "developer_preferences",
+    "school_db_connections",
 }
 
 _engines = {}
@@ -117,10 +118,70 @@ def _platform_url(database=None):
     return url.set(database=database)
 
 
+def _external_overrides():
+    """{database_name: connection details} for schools on their own database. Cached briefly."""
+    from utils.db_connections import load_active_overrides
+    # Short on purpose: a school that has just switched to its own database must be seen by
+    # every worker within seconds, or writes would keep landing on the old database.
+    return _cached(("db_overrides",), load_active_overrides, ttl=2.0)
+
+
+def _external_engine(database_name, override):
+    """Engine for a school on its own database. One per (school, settings version)."""
+    from utils.db_connections import engine_from_override
+    key = f"ext:{database_name}:{override['fingerprint']}"
+    with _engines_lock:
+        engine = _engines.get(key)
+        if engine is None:
+            engine = engine_from_override(override)
+            for old in [k for k in _engines if k.startswith(f"ext:{database_name}:") and k != key]:
+                _engines.pop(old).dispose()
+            _engines[key] = engine
+        return engine
+
+
+# Schema checks that have passed (or are being retried) for each school database.
+_schema_checked = set()
+_schema_retry_at = {}
+SCHEMA_RETRY_SECONDS = 60
+
+
+def _check_school_schema(database_name, engine):
+    """Make sure a school database has its tables and columns. Runs until it succeeds.
+
+    A failure is logged and retried after SCHEMA_RETRY_SECONDS, instead of being
+    treated as done for the life of the process.
+    """
+    if database_name in _schema_checked:
+        return
+    if time.monotonic() < _schema_retry_at.get(database_name, 0):
+        return
+    try:
+        from utils.schema_guard import ensure_tenant
+
+        ensure_tenant(engine)
+        _schema_checked.add(database_name)
+        _schema_retry_at.pop(database_name, None)
+    except Exception:
+        _schema_retry_at[database_name] = time.monotonic() + SCHEMA_RETRY_SECONDS
+        logging.getLogger(__name__).exception(
+            "Could not check or create the schema of school database %s; retrying in %d seconds",
+            database_name, SCHEMA_RETRY_SECONDS,
+        )
+
+
 def tenant_engine(database_name):
-    """Engine for one school's database (cached, one per school)."""
+    """Engine for one school's database (cached, one per school).
+
+    A school that has moved to its own database is served from that database. Every
+    caller (requests, login, scripts, schema updates) goes through here, so they all
+    follow the switch.
+    """
     if not DB_NAME_RE.match(database_name or ""):
         raise ValueError(f"Invalid tenant database name: {database_name!r}")
+    override = _external_overrides().get(database_name)
+    if override is not None:
+        return _external_engine(database_name, override)
     with _engines_lock:
         engine = _engines.get(database_name)
         if engine is None:
@@ -132,7 +193,8 @@ def tenant_engine(database_name):
                 max_overflow=int(os.getenv("TENANT_MAX_OVERFLOW", "5")),
             )
             _engines[database_name] = engine
-        return engine
+    _check_school_schema(database_name, engine)
+    return engine
 
 
 
@@ -157,6 +219,11 @@ def _bound_to(engine):
 def platform_scope():
     """Run the block against the platform DB, even inside a tenant request."""
     return _bound_to(None)
+
+
+def engine_scope(engine):
+    """Run the block against a given engine (used while creating a school on its own server)."""
+    return _bound_to(engine)
 
 
 def tenant_scope(database_name):
@@ -322,8 +389,9 @@ def invalidate_tenant_cache():
         _cache.clear()
 
 
-def _cached(key, loader):
-    ttl = float(os.getenv("TENANT_CACHE_SECONDS", "30"))
+def _cached(key, loader, ttl=None):
+    if ttl is None:
+        ttl = float(os.getenv("TENANT_CACHE_SECONDS", "10"))  # short: a suspension must take effect quickly
     now = time.monotonic()
     if ttl > 0:
         hit = _cache.get(key)
@@ -347,7 +415,8 @@ def _load_school_info(tenant_id):
             return None
         if school.refresh_status():
             _session().commit()
-        return {
+        school_id = school.id
+        info = {
             "id": school.id,
             "tenant_id": school.tenant_id,
             "database_name": school.database_name,
@@ -355,6 +424,7 @@ def _load_school_info(tenant_id):
             "plan": school.plan,
             "custom_dashboards": school.custom_dashboards,
         }
+    return info
 
 
 def _load_domain_tenant(host):
@@ -409,7 +479,10 @@ def bind_request_tenant():
         token_tenant = tenant_id_from_token(_bearer_token())
     if host_tenant and token_tenant and host_tenant != token_tenant:
         # a token from one school presented on another school's address
-        return jsonify({"error": "Invalid token"}), 401
+        return jsonify({
+            "error": "This session belongs to another school. Sign in again at this school's address.",
+            "error_code": "SCHOOL_MISMATCH",
+        }), 401
 
     slug = host_tenant or token_tenant
     if not slug:
@@ -432,6 +505,14 @@ def bind_request_tenant():
         }), 404
     if not info["database_name"]:
         return jsonify({"error": "This school has no database yet"}), 503
+    # Checked on every request, not from the cache: while a move copies the school's data, no
+    # request may write, or those writes would be lost when the school switches.
+    from utils.db_connections import school_is_migrating
+    if school_is_migrating(info["id"]):
+        return jsonify({
+            "error": "This school's data is being moved to its new database. Please try again in a few minutes.",
+            "error_code": "DATABASE_MOVE_IN_PROGRESS",
+        }), 503
 
     if not info["allowed"] and path != "/api/login" and not path.startswith("/api/public/"):
         return (
@@ -486,7 +567,7 @@ def ensure_tenant_schema(engine, dry_run=False):
     missing = [t for t in tables if t.name not in existing]
     result["created_tables"] = [t.name for t in missing]
     if missing and not dry_run:
-        db.metadata.create_all(bind=engine, tables=missing)
+        db.metadata.create_all(bind=engine, tables=missing, checkfirst=False)
 
     quote = engine.dialect.identifier_preparer.quote
     for table in tables:
@@ -506,6 +587,32 @@ def ensure_tenant_schema(engine, dry_run=False):
                     conn.execute(sa.text(f"ALTER TABLE {quote(table.name)} ADD COLUMN {ddl}"))
             result["added_columns"].append(label)
     return result
+
+
+def create_missing_tables(engine, tables):
+    """Create the given tables and every table they reference, parents first.
+
+    Existing tables are skipped. This prevents creating a child table (for example
+    rbac_school_session_timeouts) before its parent (rbac_roles) exists, which MySQL
+    rejects with error 1824 "Failed to open the referenced table".
+    """
+    from utils.auth import db
+
+    wanted = set()
+    stack = list(tables)
+    while stack:
+        table = stack.pop()
+        if table.name in wanted:
+            continue
+        wanted.add(table.name)
+        for fk in table.foreign_keys:
+            stack.append(fk.column.table)
+    ordered = [t for t in db.metadata.sorted_tables if t.name in wanted]
+    existing = set(sa.inspect(engine).get_table_names())
+    missing = [t for t in ordered if t.name not in existing]
+    if missing:
+        # checkfirst=False: the existence check above already ran in one query
+        db.metadata.create_all(bind=engine, tables=missing, checkfirst=False)
 
 
 # ----------------------------------------------------------------- provisioning
@@ -539,11 +646,10 @@ def create_school_database_schema(school_snapshot):
     engine = tenant_engine(database_name)
 
     # 2. schema: every table except the platform-only ones
-    tables = [
+    create_missing_tables(engine, [
         t for t in db.metadata.sorted_tables
         if t.name not in PLATFORM_ONLY_TABLES
-    ]
-    db.metadata.create_all(bind=engine, tables=tables)
+    ])
 
     # 3. copy of this school's own row, so school_id foreign keys resolve
     columns = {c.name for c in School.__table__.columns}
@@ -557,7 +663,7 @@ def create_school_database_schema(school_snapshot):
     return engine
 
 
-def provision_school_database(school_snapshot, admin_values):
+def provision_school_database(school_snapshot, admin_values, engine=None):
     """New school: schema, RBAC defaults, and its first Super Admin.
 
     admin_values: kwargs for the first Admin (password already hashed).
@@ -566,9 +672,16 @@ def provision_school_database(school_snapshot, admin_values):
     from utils.auth import Admin, db
 
     database_name = school_snapshot["database_name"]
-    create_school_database_schema(school_snapshot)
+    if engine is None:
+        create_school_database_schema(school_snapshot)
+        scope = tenant_scope(database_name)
+    else:
+        # The school's own server: the caller has opened the engine and verified it is empty.
+        from utils.db_connections import prepare_school_database
+        prepare_school_database(engine, school_snapshot)
+        scope = engine_scope(engine)
 
-    with tenant_scope(database_name):
+    with scope:
         from utils.rolePermissionManagement import seed_rbac_defaults
         if not seed_rbac_defaults():
             raise RuntimeError("RBAC defaults could not be seeded")
@@ -587,6 +700,8 @@ def drop_school_database(database_name):
         return
     with _engines_lock:
         engine = _engines.pop(database_name, None)
+        _schema_checked.discard(database_name)
+        _schema_retry_at.pop(database_name, None)
     if engine is not None:
         engine.dispose()
     server = create_engine(_platform_url(None), pool_pre_ping=True)

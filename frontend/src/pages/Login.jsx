@@ -12,6 +12,7 @@ export default function Login() {
     identifier, setIdentifier, password, setPassword, schoolCode, setSchoolCode,
     resetEmail, setResetEmail, loading, showPassword, setShowPassword,
     showForgotModal, setShowForgotModal, login, handleForgotPassword,
+    otpRequired, otp, setOtp, cancelOtp, loginNotice,
   } = useLogin();
 
   const b = useLoginBranding() || {};
@@ -139,8 +140,39 @@ export default function Login() {
             </div>
           </div>
 
+          {loginNotice && (
+            <div
+              role="alert"
+              className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200"
+            >
+              {loginNotice.message}
+            </div>
+          )}
+
+          {otpRequired && (
+            <div className="mb-6">
+              <label className="text-sm font-medium text-gray-700 dark:text-gray-300">Authenticator code</label>
+              <p className="mb-2 mt-1 text-xs text-gray-500 dark:text-gray-400">
+                Open your authenticator app and enter the 6-digit code.
+              </p>
+              <input
+                autoFocus
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={6}
+                value={otp}
+                onChange={(e) => setOtp(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                placeholder="6-digit code"
+                className={`${input} text-center text-lg tracking-[0.4em]`}
+              />
+              <button type="button" onClick={cancelOtp} className="mt-2 text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-300">
+                Use a different account
+              </button>
+            </div>
+          )}
+
           <button onClick={login} disabled={loading} className={primaryBtn}>
-            {loading ? "Signing in…" : "Sign In"}
+            {loading ? "Signing in…" : otpRequired ? "Verify" : "Sign In"}
           </button>
 
           {/* Sign-in page text */}
@@ -177,26 +209,16 @@ export default function Login() {
         </div>
       )}
 
-      {/* Footer: footer text and footer links */}
-      <footer
-        className="border-t border-gray-100 bg-white dark:border-slate-700 dark:bg-slate-800"
-        style={b.header_background_color ? { backgroundColor: b.header_background_color, color: headerDark ? "#fff" : undefined } : undefined}
-      >
+      {/* Footer: the platform owner's brand and details, the same on every sign-in page */}
+      <footer className="border-t border-gray-100 bg-white dark:border-slate-700 dark:bg-slate-800">
         <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-2 px-6 py-4 text-sm sm:flex-row">
           <div>
-            {b.footer_text || (onSchoolAddress ? (
-              <>© {new Date().getFullYear()} <span className="font-medium">{b.school_name}</span>. All rights reserved.</>
-            ) : (
-              <>© {new Date().getFullYear()} <span className="font-medium">{APP_NAME}</span>. All rights reserved.</>
-            ))}
+            © {new Date().getFullYear()} <span className="font-medium">{APP_NAME}</span>. All rights reserved.
+            <span className="block text-xs opacity-70">{APP_TAGLINE}</span>
           </div>
-          {(b.footer_links || []).length > 0 && (
-            <nav className="flex flex-wrap gap-4">
-              {b.footer_links.map((link) => (
-                <a key={link.url} href={link.url} target="_blank" rel="noreferrer" className="hover:underline">
-                  {link.label}
-                </a>
-              ))}
+          {SUPPORT_EMAIL && (
+            <nav className="flex flex-wrap gap-4 text-xs">
+              <a href={`mailto:${SUPPORT_EMAIL}`} className="hover:underline">Contact support</a>
             </nav>
           )}
         </div>

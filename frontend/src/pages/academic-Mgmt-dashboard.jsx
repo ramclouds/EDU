@@ -5,6 +5,7 @@ import { useSectionInUrl } from "../controllers/useSectionInUrl";
 import { useDashboardAccess } from "../controllers/Auth/useDashboardAccess";
 import DashboardSwitcher from "../components/DashboardSwitcher";
 import { useState, useEffect } from "react";
+import ActivityLogsPanel from "../components/ActivityLogsPanel";
 import { APP_YEAR, BASE_URL } from "../config/appConfig";
 import SettingsPanel from "../components/SettingsPanel";
 import { useDashboardUI } from "../controllers/useDashboardUI";
@@ -22,6 +23,7 @@ import { useExamResultManagement } from "../controllers/Academic/useExamResultMa
 import { useTimeTableManagement } from "../controllers/Academic/useTimetableManagement";
 import { useAttendanceManagement } from "../controllers/Academic/useAttendanceManagement";
 import GlobalSearch from "../components/GlobalSearch";
+import TimetablePeriodsManager from "../components/academic/TimetablePeriodsManager";
 import { SchoolName, SchoolLogo } from "../components/SchoolBrand";
 import { schoolDisplayName } from "../lib/schoolProfile";
 
@@ -200,6 +202,12 @@ function AdminDashboard() {
   // ================= ACADEMIC SETUP (Classes / Divisions & Sections / Subjects) =================
   const divisionsSections = useDivisionsSections();
   const academicClasses = useAcademicClasses();
+
+  // Reload the class list and its dropdown options whenever the Classes section opens.
+  useEffect(() => {
+    if (activeSection === "classes") academicClasses.reloadAll();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeSection]);
   const subjectManagement = useSubjectManagements({
     activeSection,
     fetchWithAuth,
@@ -416,6 +424,7 @@ function AdminDashboard() {
   }, [teacherManagementViewModalOpen, teacherManagementSelectedTeacher]);
 
   // ================= TIME TABLE HOOK =================
+  const [showPeriodsManager, setShowPeriodsManager] = useState(false);
   const {
     loadingTimeTable,
     lectureModalOpen,
@@ -448,6 +457,9 @@ function AdminDashboard() {
     deleteLecture,
     refreshTimetable,
     exportTimetablePDF,
+    periodDefs: TTperiodDefs,
+    periodsLoading: TTperiodsLoading,
+    savePeriods,
   } = useTimeTableManagement({
     activeSection,
     showToast,
@@ -601,7 +613,7 @@ function AdminDashboard() {
   }, [setSidebarOpen]);
 
   return (
-    <div className="flex min-h-screen w-full overflow-x-hidden bg-gray-50 dark:bg-slate-950">
+    <div className="field-theme flex min-h-screen w-full overflow-x-hidden bg-gray-50 dark:bg-slate-950">
       {/* MOBILE OVERLAY */}
       {sidebarOpen && (
         <div
@@ -650,7 +662,6 @@ function AdminDashboard() {
           aria-label="Academic management navigation"
           className="min-h-0 flex-1 space-y-2 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden overflow-y-auto overscroll-contain px-3 py-4 text-sm [scrollbar-width:thin]"
         >
-          <DashboardSwitcher expanded={sidebarExpanded} />
           {[
             {
               title: "MAIN",
@@ -757,6 +768,9 @@ function AdminDashboard() {
           ))}
 
         </nav>
+        <div className="shrink-0 border-t border-gray-100 px-2 py-3 dark:border-slate-700">
+          <DashboardSwitcher expanded={sidebarExpanded} />
+        </div>
 
         {/* FOOTER */}
         <div
@@ -1092,13 +1106,17 @@ function AdminDashboard() {
           )}
         </div>
         {/* ================= Academic DASHBOARD ================= */}
+        {activeSection === "activity-logs" && (
+          <ActivityLogsPanel fetchWithAuth={fetchWithAuth} showToast={showToast} dashboard="Academic" title="Activity logs" />
+        )}
+
         {activeSection === "dashboard" && (
           <section className="space-y-6 p-4 sm:p-6">
             {/* HEADER */}
             <div className="rounded-2xl bg-gradient-to-r from-blue-500 to-indigo-600 p-5 text-white shadow-lg">
               <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                 <div>
-                  <h2 className="text-xl font-semibold">
+                  <h2 className="text-lg font-semibold">
                     Welcome back, {admin?.first_name || "Admin"}
                   </h2>
 
@@ -1180,7 +1198,7 @@ function AdminDashboard() {
 
             {/* QUICK ACTIONS */}
             <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-5 dark:border-slate-700 dark:bg-slate-800">
-              <h3 className="font-bold text-gray-800 dark:text-white mb-4">
+              <h3 className="text-base font-semibold text-gray-800 dark:text-white mb-4">
                 Quick Actions
               </h3>
 
@@ -1245,7 +1263,7 @@ function AdminDashboard() {
               {/* RECENT NOTIFICATIONS */}
               <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden dark:border-slate-700 dark:bg-slate-800">
                 <div className="flex items-center justify-between p-5 border-b border-gray-100 dark:border-slate-700">
-                  <h3 className="font-bold text-gray-800 dark:text-white">
+                  <h3 className="text-base font-semibold text-gray-800 dark:text-white">
                     Recent Notifications
                   </h3>
                   <button
@@ -1310,7 +1328,7 @@ function AdminDashboard() {
               {/* TODAY'S ATTENDANCE SNAPSHOT */}
               <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-5 dark:border-slate-700 dark:bg-slate-800">
                 <div className="flex items-center justify-between mb-4">
-                  <h3 className="font-bold text-gray-800 dark:text-white">
+                  <h3 className="text-base font-semibold text-gray-800 dark:text-white">
                     Today&apos;s Attendance
                   </h3>
                   <span className="text-xs text-gray-400">
@@ -1384,7 +1402,7 @@ function AdminDashboard() {
             <div className="bg-gradient-to-r from-blue-500 to-indigo-600 rounded-2xl p-5 text-white shadow-lg">
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
-                  <h2 className="text-lg sm:text-xl font-semibold">
+                  <h2 className="text-lg font-semibold">
                     Teachers Management
                   </h2>
                   <p className="text-xs sm:text-sm opacity-90">
@@ -1406,28 +1424,28 @@ function AdminDashboard() {
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
               <div className="bg-white dark:bg-slate-800 p-4 rounded-xl shadow text-center">
                 <p className="text-xs text-gray-500">Total Teachers</p>
-                <h2 className="font-bold text-lg">
+                <h2 className="text-lg font-semibold">
                   {teacherManagementStats.total}
                 </h2>
               </div>
 
               <div className="bg-white dark:bg-slate-800 p-4 rounded-xl shadow text-center">
                 <p className="text-xs text-gray-500">Active</p>
-                <h2 className="font-bold text-green-600 text-lg">
+                <h2 className="text-lg font-semibold text-green-600">
                   {teacherManagementStats.active}
                 </h2>
               </div>
 
               <div className="bg-white dark:bg-slate-800 p-4 rounded-xl shadow text-center">
                 <p className="text-xs text-gray-500">Inactive</p>
-                <h2 className="font-bold text-red-500 text-lg">
+                <h2 className="text-lg font-semibold text-red-500">
                   {teacherManagementStats.inactive}
                 </h2>
               </div>
 
               <div className="bg-white dark:bg-slate-800 p-4 rounded-xl shadow text-center">
                 <p className="text-xs text-gray-500">Suspended</p>
-                <h2 className="font-bold text-indigo-600 text-lg">
+                <h2 className="text-lg font-semibold text-indigo-600">
                   {teacherManagementStats.suspended}
                 </h2>
               </div>
@@ -1484,7 +1502,7 @@ function AdminDashboard() {
 
             <div className="bg-white dark:bg-slate-800 rounded-xl shadow p-4">
               <div className="flex items-center justify-between mb-3">
-                <h3 className="font-semibold">Teacher List</h3>
+                <h3 className="text-base font-semibold">Teacher List</h3>
 
                 {teacherManagementLoading && (
                   <span className="text-xs text-gray-500">Loading...</span>
@@ -1687,7 +1705,7 @@ function AdminDashboard() {
                   <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-5">
                     {/* Personal */}
                     <div className="rounded-3xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-5 shadow-sm space-y-4">
-                      <h3 className="font-bold text-slate-900 dark:text-white">
+                      <h3 className="text-base font-semibold text-slate-900 dark:text-white">
                         👤 Personal Info
                       </h3>
 
@@ -1765,7 +1783,7 @@ function AdminDashboard() {
 
                     {/* Professional */}
                     <div className="rounded-3xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-5 shadow-sm space-y-4">
-                      <h3 className="font-bold text-slate-900 dark:text-white">
+                      <h3 className="text-base font-semibold text-slate-900 dark:text-white">
                         💼 Professional
                       </h3>
 
@@ -1846,7 +1864,7 @@ function AdminDashboard() {
 
                     {/* Academic */}
                     <div className="rounded-3xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-5 shadow-sm space-y-4">
-                      <h3 className="font-bold text-slate-900 dark:text-white">
+                      <h3 className="text-base font-semibold text-slate-900 dark:text-white">
                         🎓 Academic
                       </h3>
 
@@ -1924,7 +1942,7 @@ function AdminDashboard() {
 
                     {/* Employment */}
                     <div className="rounded-3xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-5 shadow-sm space-y-4">
-                      <h3 className="font-bold text-slate-900 dark:text-white">
+                      <h3 className="text-base font-semibold text-slate-900 dark:text-white">
                         🏢 Employment
                       </h3>
 
@@ -1987,7 +2005,7 @@ function AdminDashboard() {
 
                     {/* Address */}
                     <div className="rounded-3xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-5 shadow-sm space-y-4">
-                      <h3 className="font-bold text-slate-900 dark:text-white">
+                      <h3 className="text-base font-semibold text-slate-900 dark:text-white">
                         📍 Address
                       </h3>
 
@@ -2010,7 +2028,7 @@ function AdminDashboard() {
 
                     {/* Health + Emergency + System */}
                     <div className="rounded-3xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-5 shadow-sm space-y-4">
-                      <h3 className="font-bold text-slate-900 dark:text-white">
+                      <h3 className="text-base font-semibold text-slate-900 dark:text-white">
                         🆘 Health & System
                       </h3>
 
@@ -2086,7 +2104,7 @@ function AdminDashboard() {
 
                     {/* Login account for the teacher (separate from health details) */}
                     <div className="rounded-3xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-5 shadow-sm space-y-4">
-                      <h3 className="font-bold text-slate-900 dark:text-white">
+                      <h3 className="text-base font-semibold text-slate-900 dark:text-white">
                         🔐 Teacher Login Account
                       </h3>
                       <div>
@@ -2134,7 +2152,7 @@ function AdminDashboard() {
                   <div className="rounded-3xl border border-indigo-100 dark:border-slate-700 bg-indigo-50/70 dark:bg-slate-800 p-4 sm:p-5 space-y-4">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div>
-                        <h3 className="font-bold text-slate-900 dark:text-white">
+                        <h3 className="text-base font-semibold text-slate-900 dark:text-white">
                           Multiple Class & Subject Assignments
                         </h3>
                         <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
@@ -2280,7 +2298,7 @@ function AdminDashboard() {
             <div className="bg-white dark:bg-slate-800 w-full max-w-4xl max-h-[90vh] overflow-y-auto rounded-2xl p-5 relative">
               <div className="flex justify-between items-center mb-4">
                 <div>
-                  <h2 className="text-xl font-semibold">
+                  <h2 className="text-lg font-semibold">
                     {teacherManagementSelectedTeacher.full_name}
                   </h2>
                   <p className="text-xs text-gray-500">
@@ -2542,7 +2560,7 @@ function AdminDashboard() {
             <div className="bg-gradient-to-r from-blue-500 to-indigo-600 rounded-2xl p-5 sm:p-6 text-white">
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
-                  <h2 className="text-lg sm:text-xl font-semibold">
+                  <h2 className="text-lg font-semibold">
                     Students Management
                   </h2>
 
@@ -2641,7 +2659,7 @@ function AdminDashboard() {
                       {/* TOP */}
                       <div className="flex justify-between items-start gap-2">
                         <div>
-                          <h3 className="font-semibold text-lg">
+                          <h3 className="text-base font-semibold">
                             {item.class_name}
                           </h3>
 
@@ -2714,7 +2732,7 @@ function AdminDashboard() {
             {/* HEADER */}
             <div className="flex justify-between items-center">
               <div>
-                <h2 className="text-lg sm:text-xl font-semibold">
+                <h2 className="text-lg font-semibold">
                   {selectedMyClass?.class_name}
                 </h2>
 
@@ -2856,7 +2874,7 @@ function AdminDashboard() {
           <div className="bg-white dark:bg-slate-800 text-gray-800 dark:text-gray-100 w-full max-w-5xl rounded-3xl shadow-2xl p-6 space-y-6 overflow-y-auto max-h-[90vh]">
             {/* HEADER */}
             <div className="flex justify-between items-center">
-              <h2 className="text-xl font-semibold">Student Profile</h2>
+              <h2 className="text-lg font-semibold">Student Profile</h2>
 
               <button
                 onClick={closeStudentProfile}
@@ -2871,7 +2889,7 @@ function AdminDashboard() {
               <UserAvatar name={selectedStudent?.full_name} className="w-24 h-24 rounded-2xl object-cover border dark:border-slate-600 shadow-sm" />
 
               <div className="text-center sm:text-left">
-                <h3 className="text-xl font-semibold">
+                <h3 className="text-base font-semibold">
                   {selectedStudent?.full_name}
                 </h3>
 
@@ -3144,7 +3162,7 @@ function AdminDashboard() {
               >
                 <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-3xl bg-white shadow-2xl dark:bg-slate-800">
                   <div className="sticky top-0 z-10 flex items-center justify-between border-b border-gray-100 bg-white px-6 py-5 dark:border-slate-700 dark:bg-slate-800">
-                    <h2 className="text-lg font-bold text-gray-900 dark:text-white">
+                    <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
                       {studentManagement.enrollResult
                         ? "Student Enrolled"
                         : "Enroll Student"}
@@ -3393,7 +3411,7 @@ function AdminDashboard() {
 
                       {/* BASIC INFO */}
                       <div>
-                        <h3 className="mb-3 text-sm font-bold text-gray-900 dark:text-white">
+                        <h3 className="text-base font-semibold mb-3 text-gray-900 dark:text-white">
                           Basic Information
                         </h3>
 
@@ -3574,7 +3592,7 @@ function AdminDashboard() {
 
                       {/* PARENT / GUARDIAN */}
                       <div>
-                        <h3 className="mb-3 text-sm font-bold text-gray-900 dark:text-white">
+                        <h3 className="text-base font-semibold mb-3 text-gray-900 dark:text-white">
                           Parent / Guardian
                         </h3>
 
@@ -3656,7 +3674,7 @@ function AdminDashboard() {
 
                       {/* HEALTH & ENROLLMENT DETAILS */}
                       <div>
-                        <h3 className="mb-3 text-sm font-bold text-gray-900 dark:text-white">
+                        <h3 className="text-base font-semibold mb-3 text-gray-900 dark:text-white">
                           Health &amp; Enrollment Details
                         </h3>
 
@@ -3729,7 +3747,7 @@ function AdminDashboard() {
 
                       {/* EMERGENCY + OTHER */}
                       <div>
-                        <h3 className="mb-3 text-sm font-bold text-gray-900 dark:text-white">
+                        <h3 className="text-base font-semibold mb-3 text-gray-900 dark:text-white">
                           Emergency Contact
                         </h3>
 
@@ -3840,7 +3858,7 @@ function AdminDashboard() {
             <div className="bg-gradient-to-r from-blue-500 to-indigo-600 rounded-2xl p-5 text-white shadow-lg">
               <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>
-                  <h2 className="text-lg sm:text-xl font-semibold">
+                  <h2 className="text-lg font-semibold">
                     Academic Years
                   </h2>
 
@@ -3986,7 +4004,7 @@ function AdminDashboard() {
                   <i className="bi bi-layers text-2xl" />
                 </span>
 
-                <h3 className="mt-4 font-semibold text-gray-900 dark:text-white">
+                <h3 className="text-base font-semibold mt-4 text-gray-900 dark:text-white">
                   No academic years yet
                 </h3>
 
@@ -4179,7 +4197,7 @@ function AdminDashboard() {
                   className="w-full max-w-lg overflow-hidden rounded-3xl bg-white shadow-2xl dark:bg-slate-800"
                 >
                   <div className="flex items-center justify-between border-b border-gray-100 px-6 py-5 dark:border-slate-700">
-                    <h2 className="text-lg font-bold text-gray-900 dark:text-white">
+                    <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
                       {batchManagement.batchForm.id
                         ? "Update Academic Year"
                         : "Add New Academic Year"}
@@ -4342,7 +4360,7 @@ function AdminDashboard() {
                   </span>
 
                   <div className="mt-4 text-center">
-                    <h2 className="text-lg font-bold text-gray-900 dark:text-white">
+                    <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
                       Delete Academic Year?
                     </h2>
 
@@ -4410,7 +4428,7 @@ function AdminDashboard() {
                 <div className="max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-3xl bg-white shadow-2xl dark:bg-slate-800">
                   <div className="sticky top-0 flex items-center justify-between border-b border-gray-100 bg-white px-6 py-5 dark:border-slate-700 dark:bg-slate-800">
                     <div>
-                      <h2 className="text-lg font-bold text-gray-900 dark:text-white">
+                      <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
                         {batchManagement.overviewModal.batch?.batch_name}
                       </h2>
                       <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
@@ -4537,7 +4555,7 @@ function AdminDashboard() {
                 >
                   <div className="flex items-center justify-between border-b border-gray-100 px-6 py-5 dark:border-slate-700">
                     <div>
-                      <h2 className="text-lg font-bold text-gray-900 dark:text-white">
+                      <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
                         Copy Classes
                       </h2>
                       <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
@@ -4655,7 +4673,7 @@ function AdminDashboard() {
             <div className="bg-gradient-to-r from-blue-500 to-indigo-600 rounded-2xl p-5 text-white shadow-lg">
               <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>
-                  <h2 className="text-lg sm:text-xl font-semibold">
+                  <h2 className="text-lg font-semibold">
                     Subjects
                   </h2>
 
@@ -4829,7 +4847,7 @@ function AdminDashboard() {
             {/* SUBJECTS TABLE */}
             <div className="overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-800">
               <div className="border-b border-gray-100 px-5 py-4 dark:border-slate-700">
-                <h2 className="font-semibold text-gray-900 dark:text-white">
+                <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
                   Subject List
                 </h2>
 
@@ -4868,7 +4886,7 @@ function AdminDashboard() {
                               <i className="bi bi-journal-bookmark text-2xl" />
                             </span>
 
-                            <h3 className="mt-4 font-semibold text-gray-900 dark:text-white">
+                            <h3 className="text-base font-semibold mt-4 text-gray-900 dark:text-white">
                               No subjects found
                             </h3>
 
@@ -4997,7 +5015,7 @@ function AdminDashboard() {
                   className="w-full max-w-xl overflow-hidden rounded-3xl bg-white shadow-2xl dark:bg-slate-800"
                 >
                   <div className="flex items-center justify-between border-b border-gray-100 px-6 py-5 dark:border-slate-700">
-                    <h2 className="text-lg font-bold text-gray-900 dark:text-white">
+                    <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
                       {subjectManagement.subjectForm.id
                         ? "Update Subject"
                         : "Add New Subject"}
@@ -5129,7 +5147,7 @@ function AdminDashboard() {
             <div className="bg-gradient-to-r from-blue-500 to-indigo-600 rounded-2xl p-5 text-white shadow-lg">
               <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>
-                  <h2 className="text-lg sm:text-xl font-semibold">
+                  <h2 className="text-lg font-semibold">
                     Grades & Sections
                   </h2>
 
@@ -5254,7 +5272,7 @@ function AdminDashboard() {
               <div className="overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-800">
                 <div className="flex flex-col justify-between gap-3 border-b border-gray-100 px-5 py-4 dark:border-slate-700 sm:flex-row sm:items-center">
                   <div>
-                    <h2 className="font-semibold text-gray-900 dark:text-white">
+                    <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
                       Grades
                     </h2>
 
@@ -5322,7 +5340,7 @@ function AdminDashboard() {
                                 <i className="bi bi-diagram-3 text-xl" />
                               </span>
 
-                              <h3 className="mt-3 font-semibold text-gray-900 dark:text-white">
+                              <h3 className="text-base font-semibold mt-3 text-gray-900 dark:text-white">
                                 No grades yet
                               </h3>
 
@@ -5406,7 +5424,7 @@ function AdminDashboard() {
               <div className="overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-800">
                 <div className="flex flex-col justify-between gap-3 border-b border-gray-100 px-5 py-4 dark:border-slate-700 sm:flex-row sm:items-center">
                   <div>
-                    <h2 className="font-semibold text-gray-900 dark:text-white">
+                    <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
                       Sections
                     </h2>
 
@@ -5474,7 +5492,7 @@ function AdminDashboard() {
                                 <i className="bi bi-grid-3x3-gap text-xl" />
                               </span>
 
-                              <h3 className="mt-3 font-semibold text-gray-900 dark:text-white">
+                              <h3 className="text-base font-semibold mt-3 text-gray-900 dark:text-white">
                                 No sections found
                               </h3>
 
@@ -5568,7 +5586,7 @@ function AdminDashboard() {
                   className="w-full max-w-md overflow-hidden rounded-3xl bg-white shadow-2xl dark:bg-slate-800"
                 >
                   <div className="flex items-center justify-between border-b border-gray-100 px-6 py-5 dark:border-slate-700">
-                    <h2 className="text-lg font-bold text-gray-900 dark:text-white">
+                    <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
                       {divisionsSections.divisionForm.id
                         ? "Update Grade"
                         : "Add New Grade"}
@@ -5669,7 +5687,7 @@ function AdminDashboard() {
                   className="w-full max-w-md overflow-hidden rounded-3xl bg-white shadow-2xl dark:bg-slate-800"
                 >
                   <div className="flex items-center justify-between border-b border-gray-100 px-6 py-5 dark:border-slate-700">
-                    <h2 className="text-lg font-bold text-gray-900 dark:text-white">
+                    <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
                       {divisionsSections.sectionForm.id
                         ? "Update Section"
                         : "Add New Section"}
@@ -5765,7 +5783,7 @@ function AdminDashboard() {
                   </span>
 
                   <div className="mt-4 text-center">
-                    <h2 className="text-lg font-bold text-gray-900 dark:text-white">
+                    <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
                       Delete Grade?
                     </h2>
 
@@ -5832,7 +5850,7 @@ function AdminDashboard() {
                   </span>
 
                   <div className="mt-4 text-center">
-                    <h2 className="text-lg font-bold text-gray-900 dark:text-white">
+                    <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
                       Delete Section?
                     </h2>
 
@@ -5899,7 +5917,7 @@ function AdminDashboard() {
             <div className="bg-gradient-to-r from-blue-500 to-indigo-600 rounded-2xl p-5 text-white shadow-lg">
               <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>
-                  <h2 className="text-lg sm:text-xl font-semibold">
+                  <h2 className="text-lg font-semibold">
                     Classes
                   </h2>
 
@@ -5912,8 +5930,8 @@ function AdminDashboard() {
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => academicClasses.loadClasses()}
-                    disabled={academicClasses.classLoading}
+                    onClick={() => academicClasses.reloadAll()}
+                    disabled={academicClasses.classLoading || academicClasses.optionsLoading}
                     className="inline-flex items-center gap-2 rounded-lg bg-white/20 px-4 py-2 text-sm font-medium text-white transition hover:bg-white/30 disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     <i
@@ -6060,7 +6078,7 @@ function AdminDashboard() {
             {/* CLASSES TABLE */}
             <div className="overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-800">
               <div className="border-b border-gray-100 px-5 py-4 dark:border-slate-700">
-                <h2 className="font-semibold text-gray-900 dark:text-white">
+                <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
                   Class Directory
                 </h2>
 
@@ -6100,7 +6118,7 @@ function AdminDashboard() {
                               <i className="bi bi-collection text-2xl" />
                             </span>
 
-                            <h3 className="mt-4 font-semibold text-gray-900 dark:text-white">
+                            <h3 className="text-base font-semibold mt-4 text-gray-900 dark:text-white">
                               No classes found
                             </h3>
 
@@ -6218,7 +6236,7 @@ function AdminDashboard() {
                 >
                   <div className="flex items-center justify-between border-b border-gray-100 px-6 py-5 dark:border-slate-700">
                     <div>
-                      <h2 className="text-lg font-bold text-gray-900 dark:text-white">
+                      <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
                         {academicClasses.classForm.id
                           ? "Update Class"
                           : "Add New Class"}
@@ -6534,7 +6552,7 @@ function AdminDashboard() {
                   </span>
 
                   <div className="mt-4 text-center">
-                    <h2 className="text-lg font-bold text-gray-900 dark:text-white">
+                    <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
                       Delete Class?
                     </h2>
 
@@ -6597,11 +6615,18 @@ function AdminDashboard() {
                 {/* =========================== PREMIUM TIMETABLE SECTION ============================ */}
         {activeSection === "timetable" && (
           <section className="space-y-6 animate-in animate-fade-in duration-500">
+            <TimetablePeriodsManager
+              open={showPeriodsManager}
+              onClose={() => setShowPeriodsManager(false)}
+              periods={TTperiodDefs}
+              saving={TTperiodsLoading}
+              onSave={savePeriods}
+            />
             {/*  HEADER  */}
             <div className="bg-gradient-to-r from-indigo-600 via-blue-600 to-cyan-600 rounded-2xl p-6 text-white shadow-lg">
               <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
                 <div>
-                  <h2 className="text-2xl font-bold">Timetable Management</h2>
+                  <h2 className="text-xl sm:text-2xl font-bold">Timetable Management</h2>
 
                   <p className="text-sm opacity-90 mt-1">
                     Create and manage class schedules, teacher lectures and
@@ -6609,7 +6634,14 @@ function AdminDashboard() {
                   </p>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full lg:w-auto">
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 w-full lg:w-auto">
+                  <button
+                    onClick={() => setShowPeriodsManager(true)}
+                    className="w-full sm:w-auto bg-indigo-800 text-white px-4 py-3 rounded-xl font-medium hover:bg-indigo-900 transition"
+                  >
+                    Periods
+                  </button>
+
                   <button
                     onClick={() => openLectureModal()}
                     className="w-full sm:w-auto bg-white dark:bg-slate-800 text-indigo-600 px-4 py-3 rounded-xl font-medium shadow hover:shadow-md transition"
@@ -6721,7 +6753,7 @@ function AdminDashboard() {
                         {item.title}
                       </p>
 
-                      <h3 className="mt-2 text-2xl font-bold text-slate-900">
+                      <h3 className="text-base font-semibold mt-2 text-slate-900">
                         {item.value}
                       </h3>
                     </div>
@@ -6738,7 +6770,7 @@ function AdminDashboard() {
             <div className="w-full max-w-full overflow-hidden rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 shadow-sm">
               <div className="flex flex-col gap-4 border-b border-slate-200 px-6 py-5 sm:flex-row sm:items-center sm:justify-between">
                 <div>
-                  <h3 className="text-xl font-bold text-slate-900">
+                  <h3 className="text-base font-semibold text-slate-900">
                     Weekly Timetable
                   </h3>
 
@@ -6762,7 +6794,7 @@ function AdminDashboard() {
                     key={slot}
                     className="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border p-4"
                   >
-                    <h3 className="font-semibold mb-4">{slot}</h3>
+                    <h3 className="text-base font-semibold mb-4">{slot}</h3>
 
                     <div className="space-y-3">
                       {days.map((day) => {
@@ -7020,7 +7052,7 @@ function AdminDashboard() {
             {/* HEADER */}
             <div className="sticky top-0 z-10 bg-white dark:bg-slate-800 border-b border-slate-200 px-4 sm:px-6 py-4 flex items-center justify-between">
               <div className="min-w-0">
-                <h2 className="text-lg sm:text-xl font-bold text-slate-900 truncate">
+                <h2 className="text-lg font-semibold text-slate-900 truncate">
                   Schedule Lecture
                 </h2>
 
@@ -7154,7 +7186,9 @@ function AdminDashboard() {
               focus:border-indigo-500 outline-none
             "
                   >
-                    <option value="">Select Period</option>
+                    <option value="">
+                      {TTperiods.length ? "Select Period" : "No periods defined yet. Add them under Periods."}
+                    </option>
 
                     {TTperiods.map((p) => (
                       <option key={p.no} value={p.no}>
@@ -7360,7 +7394,7 @@ function AdminDashboard() {
             {/* HEADER */}
             <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-indigo-600 via-blue-600 to-cyan-500 p-6 sm:p-8 shadow-xl">
               <div className="relative z-10">
-                <h2 className="text-2xl sm:text-3xl font-bold text-white">
+                <h2 className="text-xl sm:text-2xl font-bold text-white">
                   Attendance Management
                 </h2>
 
@@ -7378,7 +7412,7 @@ function AdminDashboard() {
               <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 dark:border-amber-500/30 dark:bg-amber-500/10 sm:p-5">
                 <div className="flex items-center gap-2">
                   <i className="bi bi-calendar-x text-amber-600 dark:text-amber-300" />
-                  <h3 className="text-sm font-bold text-amber-900 dark:text-amber-200">
+                  <h3 className="text-base font-semibold text-amber-900 dark:text-amber-200">
                     On Approved Leave{" "}
                     {selectedDate ? `- ${selectedDate}` : "Today"}
                   </h3>
@@ -7568,7 +7602,7 @@ function AdminDashboard() {
               {/* TOP */}
               <div className="p-5 border-b border-gray-100 dark:border-slate-700 flex flex-col sm:flex-row gap-4 sm:items-center sm:justify-between">
                 <div>
-                  <h3 className="font-semibold text-lg text-gray-800 dark:text-gray-100">
+                  <h3 className="text-base font-semibold text-gray-800 dark:text-gray-100">
                     Attendance List
                   </h3>
 
@@ -7727,7 +7761,7 @@ function AdminDashboard() {
             <div className="bg-gradient-to-r from-blue-500 to-indigo-600 rounded-2xl p-6 text-white shadow-lg">
               <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
                 <div>
-                  <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">
+                  <h2 className="text-xl sm:text-2xl font-bold">
                     Exam Control Center
                   </h2>
                   <p className="text-indigo-100 text-sm mt-1">
@@ -7952,7 +7986,7 @@ function AdminDashboard() {
 
             {/* Workflow */}
             <div className="bg-white dark:bg-slate-800 rounded-2xl border border-gray-200 dark:border-slate-700 shadow-sm p-5">
-              <h3 className="font-bold text-gray-800 dark:text-gray-100 mb-4">
+              <h3 className="text-base font-semibold text-gray-800 dark:text-gray-100 mb-4">
                 Exam Result Workflow
               </h3>
               <div className="grid grid-cols-1 md:grid-cols-7 gap-3 text-sm">
@@ -7981,7 +8015,7 @@ function AdminDashboard() {
               <div className="xl:col-span-2 bg-white dark:bg-slate-800 rounded-2xl border border-gray-200 dark:border-slate-700 shadow-sm overflow-hidden">
                 <div className="p-5 border-b border-gray-100 dark:border-slate-700 flex justify-between items-center bg-gray-50 dark:bg-slate-900">
                   <div>
-                    <h3 className="font-bold text-gray-800 dark:text-gray-100">
+                    <h3 className="text-base font-semibold text-gray-800 dark:text-gray-100">
                       Class Wise Exam Progress
                     </h3>
                     <p className="text-xs text-gray-500">
@@ -8010,7 +8044,7 @@ function AdminDashboard() {
                       >
                         <div className="flex justify-between items-start mb-4">
                           <div>
-                            <h3 className="text-lg font-bold text-gray-800 dark:text-gray-100">
+                            <h3 className="text-base font-semibold text-gray-800 dark:text-gray-100">
                               {item.class_name}
                             </h3>
                             <p className="text-xs text-gray-500">
@@ -8209,7 +8243,7 @@ function AdminDashboard() {
             {/* Exam Terms Table */}
             <div className="bg-white dark:bg-slate-800 rounded-2xl border border-gray-200 dark:border-slate-700 shadow-sm overflow-hidden">
               <div className="p-5 border-b border-gray-100 dark:border-slate-700 bg-gray-50 dark:bg-slate-900">
-                <h3 className="font-bold text-gray-800 dark:text-gray-100">
+                <h3 className="text-base font-semibold text-gray-800 dark:text-gray-100">
                   Created Examinations
                 </h3>
                 <p className="text-xs text-gray-500">
@@ -8293,7 +8327,7 @@ function AdminDashboard() {
                     <p className="text-xs font-bold uppercase tracking-[0.2em] text-indigo-600">
                       Exam Management
                     </p>
-                    <h3 className="text-xl sm:text-2xl font-black text-slate-900 mt-1">
+                    <h3 className="text-base font-semibold text-slate-900 mt-1">
                       Create Examination
                     </h3>
                     <p className="text-sm text-slate-500 mt-1">
@@ -8568,7 +8602,7 @@ function AdminDashboard() {
             <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl w-full max-w-5xl max-h-[90vh] overflow-hidden">
               <div className="p-5 border-b border-gray-100 dark:border-slate-700 flex justify-between items-center">
                 <div>
-                  <h3 className="text-lg font-bold text-gray-800 dark:text-gray-100">
+                  <h3 className="text-base font-semibold text-gray-800 dark:text-gray-100">
                     {examManagementSelectedDetails?.exam?.class_name || "Exam"}{" "}
                     Details
                   </h3>
@@ -8937,7 +8971,7 @@ function AdminDashboard() {
             <div className="bg-gradient-to-r from-blue-500 to-indigo-600 rounded-2xl p-6 text-white shadow-lg">
               <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
                 <div>
-                  <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">
+                  <h2 className="text-xl sm:text-2xl font-bold">
                     Results
                   </h2>
                   <p className="text-indigo-100 text-sm mt-1">
@@ -9232,7 +9266,7 @@ function AdminDashboard() {
 
             {/* Workflow */}
             <div className="bg-white dark:bg-slate-800 rounded-2xl border border-gray-200 dark:border-slate-700 shadow-sm p-5">
-              <h3 className="font-bold text-gray-800 dark:text-gray-100 mb-4">
+              <h3 className="text-base font-semibold text-gray-800 dark:text-gray-100 mb-4">
                 Exam Result Workflow
               </h3>
               <div className="grid grid-cols-1 md:grid-cols-7 gap-3 text-sm">
@@ -9325,7 +9359,7 @@ function AdminDashboard() {
             {/* Result Rows */}
             <div className="bg-white dark:bg-slate-800 rounded-2xl border border-gray-200 dark:border-slate-700 shadow-sm overflow-hidden">
               <div className="p-5 border-b border-gray-100 dark:border-slate-700 bg-gray-50 dark:bg-slate-900">
-                <h3 className="font-bold text-gray-800 dark:text-gray-100">Student Result Rows</h3>
+                <h3 className="text-base font-semibold text-gray-800 dark:text-gray-100">Student Result Rows</h3>
                 <p className="text-xs text-gray-500">
                   Searchable result data from submitted marks. Click a row to
                   verify or edit.
@@ -9441,7 +9475,7 @@ function AdminDashboard() {
             <div className="bg-gradient-to-r from-blue-500 to-indigo-600 rounded-2xl p-6 text-white shadow-lg">
               <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>
-                  <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">
+                  <h2 className="text-xl sm:text-2xl font-bold">
                     Reports &amp; Analytics
                   </h2>
                   <p className="text-indigo-100 text-sm mt-1">
@@ -9542,7 +9576,7 @@ function AdminDashboard() {
               {/* ATTENDANCE BREAKDOWN */}
               <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-5 dark:border-slate-700 dark:bg-slate-800">
                 <div className="flex items-center justify-between mb-4">
-                  <h3 className="font-bold text-gray-800 dark:text-white">
+                  <h3 className="text-base font-semibold text-gray-800 dark:text-white">
                     Today&apos;s Attendance Breakdown
                   </h3>
                   <span className="text-xs text-gray-400">
@@ -9617,7 +9651,7 @@ function AdminDashboard() {
               {/* EXAM & RESULTS SUMMARY */}
               <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-5 dark:border-slate-700 dark:bg-slate-800">
                 <div className="flex items-center justify-between mb-4">
-                  <h3 className="font-bold text-gray-800 dark:text-white">
+                  <h3 className="text-base font-semibold text-gray-800 dark:text-white">
                     Exams &amp; Results Summary
                   </h3>
                 </div>
@@ -9656,7 +9690,7 @@ function AdminDashboard() {
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               {/* ACADEMIC STRUCTURE */}
               <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-5 dark:border-slate-700 dark:bg-slate-800">
-                <h3 className="font-bold text-gray-800 dark:text-white mb-4">
+                <h3 className="text-base font-semibold text-gray-800 dark:text-white mb-4">
                   Academic Structure
                 </h3>
 
@@ -9715,7 +9749,7 @@ function AdminDashboard() {
 
               {/* TEACHER WORKLOAD */}
               <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-5 dark:border-slate-700 dark:bg-slate-800">
-                <h3 className="font-bold text-gray-800 dark:text-white mb-4">
+                <h3 className="text-base font-semibold text-gray-800 dark:text-white mb-4">
                   Teacher Status
                 </h3>
 
@@ -9793,7 +9827,7 @@ function AdminDashboard() {
             <div className="bg-gradient-to-r from-blue-500 to-indigo-600 rounded-2xl p-6 text-white shadow-lg">
               <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>
-                  <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">
+                  <h2 className="text-xl sm:text-2xl font-bold">
                     Notifications
                   </h2>
                   <p className="text-indigo-100 text-sm mt-1">
@@ -9851,7 +9885,7 @@ function AdminDashboard() {
                   className="w-full max-w-lg overflow-hidden rounded-3xl bg-white shadow-2xl dark:bg-slate-800"
                 >
                   <div className="flex items-center justify-between border-b border-gray-100 px-6 py-5 dark:border-slate-700">
-                    <h2 className="text-lg font-bold text-gray-900 dark:text-white">
+                    <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
                       Create Notification
                     </h2>
                     <button
@@ -10181,7 +10215,7 @@ function AdminDashboard() {
                 <UserAvatar className="w-24 h-24 sm:w-28 sm:h-28 rounded-full border-4 border-white shadow-lg" />
 
                 <div className="text-center sm:text-left flex-1">
-                  <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">
+                  <h2 className="text-xl sm:text-2xl font-bold">
                     {editMode ? (
                       <div className="space-y-2">
                         <input

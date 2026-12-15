@@ -45,3 +45,15 @@ def verify(secret, code, last_counter=None, now=None, window=1):
 def provisioning_uri(secret, account, issuer="EDU System"):
     label = quote(f"{issuer}:{account}")
     return f"otpauth://totp/{label}?secret={secret}&issuer={quote(issuer)}&digits={DIGITS}&period={STEP}"
+
+
+def seal_secret(secret):
+    """The authenticator secret is stored encrypted, like a password. Raises SecretKeyMissing
+    if TWO_FACTOR_ENCRYPTION_KEY is not configured, so it is never stored in plain text."""
+    from utils import secret_box
+    return secret_box.encrypt(secret, key_env=secret_box.TWO_FACTOR_KEY_ENV)
+
+
+def open_secret(token):
+    from utils import secret_box
+    return secret_box.decrypt(token, key_env=secret_box.TWO_FACTOR_KEY_ENV)

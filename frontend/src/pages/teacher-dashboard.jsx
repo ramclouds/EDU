@@ -18,6 +18,7 @@ import { BASE_URL, FILE_BASE_URL } from "../config/appConfig";
 import GlobalSearch from "../components/GlobalSearch";
 import { SchoolName, SchoolLogo } from "../components/SchoolBrand";
 import { schoolDisplayName } from "../lib/schoolProfile";
+import DashboardSwitcher from "../components/DashboardSwitcher";
 
 const SEARCH_SECTIONS = [{ key: "analytics", label: "Analytics" }, { key: "announcements", label: "Announcements" }, { key: "assignments", label: "Assignments" }, { key: "attendance", label: "Attendance" }, { key: "classes", label: "Classes" }, { key: "dashboard", label: "Dashboard" }, { key: "exams", label: "Exams" }, { key: "profile", label: "Profile" }, { key: "settings", label: "Settings" }, { key: "timetable", label: "Timetable" }];
 
@@ -333,7 +334,7 @@ function TeacherDashboard() {
   }, [isStudentProfileOpen, isClassDetailOpen]);
 
   return (
-    <div className="flex">
+    <div className="field-theme flex">
       {/* MOBILE OVERLAY */}
       {sidebarOpen && (
         <div
@@ -500,6 +501,9 @@ function TeacherDashboard() {
             </div>
           ))}
         </nav>
+        <div className="shrink-0 border-t border-gray-100 px-2 py-3 dark:border-slate-700">
+          <DashboardSwitcher expanded={sidebarOpen} />
+        </div>
 
         {/* ================= FOOTER ================= */}
         <div

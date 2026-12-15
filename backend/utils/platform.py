@@ -20,6 +20,24 @@ from sqlalchemy.exc import SQLAlchemyError
 from utils.auth import Admin, Student, Teacher, TOKEN_EXPIRY_HOURS, bcrypt, db
 from utils.security import hash_token
 from utils.session import wants_token_in_body
+
+DEVELOPER_IDLE_MINUTES = int(os.getenv("DEVELOPER_IDLE_MINUTES", "30"))
+DEVELOPER_MAX_HOURS = float(os.getenv("DEVELOPER_MAX_HOURS", "8"))
+DEVELOPER_WARNING_SECONDS = 60
+
+
+def developer_idle_deadline():
+    return datetime.utcnow() + timedelta(minutes=DEVELOPER_IDLE_MINUTES)
+
+
+def _developer_secret(value):
+    """The developer's two-step secret, decrypted. Older secrets were stored in plain text; they
+    still work and are encrypted the next time the developer confirms two-step sign-in."""
+    if not value:
+        return None
+    from utils.totp import open_secret
+
+    return open_secret(value) if str(value).startswith("gAAAA") else value
 from utils.dns_verify import DnsLookupError, DnsUnavailable, lookup_txt
 from utils.rate_limit import login_guard
 from utils.plans import allowed_dashboards, parse_custom
@@ -217,7 +235,9 @@ class Developer(db.Model):
     token_expires_at = db.Column(db.DateTime)
     # Two-factor sign-in (authenticator app). Secret is stored; the last accepted step
     # stops a code being used twice.
-    totp_secret = db.Column(db.String(64))
+    totp_secret = db.Column(db.String(255))  # encrypted (see utils/totp.seal_secret)
+    # When this sign-in began; a developer session also ends after DEVELOPER_MAX_HOURS.
+    session_started_at = db.Column(db.DateTime)
     totp_enabled = db.Column(db.Boolean, nullable=False, default=False, server_default="0")
     totp_last_counter = db.Column(db.Integer)
 
@@ -263,7 +283,21 @@ def developer_required(view_func):
             dev.auth_token = None
             dev.token_expires_at = None
             db.session.commit()
-            return jsonify({"error": "Session expired, please log in again"}), 401
+            return jsonify({
+                "error": "You were signed out because you were inactive. Please sign in again.",
+                "error_code": "SESSION_EXPIRED",
+            }), 401
+
+        started = dev.session_started_at
+        if started is not None and datetime.utcnow() - started > timedelta(hours=DEVELOPER_MAX_HOURS):
+            dev.auth_token = None
+            dev.token_expires_at = None
+            dev.session_started_at = None
+            db.session.commit()
+            return jsonify({
+                "error": "Your session reached its maximum length. Please sign in again.",
+                "error_code": "SESSION_MAX_LENGTH",
+            }), 401
 
         if dev.status != "Active":
             return jsonify({"error": "Account inactive"}), 403
@@ -271,7 +305,7 @@ def developer_required(view_func):
         if from_cookie and not csrf_passes(DEV_CSRF_COOKIE, DEV_CSRF_HEADER):
             return jsonify({"error": "Security check failed. Reload the page and try again.", "error_code": "CSRF"}), 403
 
-        dev.token_expires_at = datetime.utcnow() + timedelta(hours=TOKEN_EXPIRY_HOURS)
+        dev.token_expires_at = developer_idle_deadline()
         db.session.commit()
 
         request.developer = dev
@@ -335,7 +369,8 @@ def _start_developer_session(dev):
         token = str(uuid.uuid4())
         g.pending_session = ("developer", token)
         dev.auth_token = hash_token(token)
-        dev.token_expires_at = datetime.utcnow() + timedelta(hours=TOKEN_EXPIRY_HOURS)
+        dev.token_expires_at = developer_idle_deadline()
+        dev.session_started_at = datetime.utcnow()
         db.session.commit()
     except SQLAlchemyError:
         db.session.rollback()
@@ -363,7 +398,7 @@ class DeveloperLoginTwoFactorAPI(MethodView):
         if dev is None or not dev.totp_enabled or dev.status != "Active":
             return jsonify({"error": "Sign-in timed out. Enter your password again."}), 401
 
-        step = verify(dev.totp_secret, data.get("code"), last_counter=dev.totp_last_counter)
+        step = verify(_developer_secret(dev.totp_secret), data.get("code"), last_counter=dev.totp_last_counter)
         if step is None:
             return jsonify({"error": "That code is not right. Check your authenticator app."}), 401
         dev.totp_last_counter = step
@@ -387,12 +422,15 @@ class DeveloperTwoFactorAPI(MethodView):
         dev = request.developer
         if dev.totp_enabled:
             return jsonify({"error": "Two-factor sign-in is already on"}), 400
-        dev.totp_secret = new_secret()
+        from utils.totp import seal_secret
+
+        secret = new_secret()
+        dev.totp_secret = seal_secret(secret)
         dev.totp_last_counter = None
         db.session.commit()
         return jsonify({
-            "secret": dev.totp_secret,
-            "uri": provisioning_uri(dev.totp_secret, dev.username or dev.email or "platform-owner"),
+            "secret": secret,
+            "uri": provisioning_uri(secret, dev.username or dev.email or "platform-owner"),
         }), 200
 
     def put(self):
@@ -402,11 +440,14 @@ class DeveloperTwoFactorAPI(MethodView):
         dev = request.developer
         if dev.totp_enabled:
             return jsonify({"error": "Two-factor sign-in is already on"}), 400
-        step = verify(dev.totp_secret, (request.get_json(silent=True) or {}).get("code"))
+        from utils.totp import seal_secret
+
+        step = verify(_developer_secret(dev.totp_secret), (request.get_json(silent=True) or {}).get("code"))
         if step is None:
             return jsonify({"error": "That code is not right. Check your authenticator app."}), 400
         dev.totp_enabled = True
         dev.totp_last_counter = step
+        dev.totp_secret = seal_secret(_developer_secret(dev.totp_secret))  # store encrypted from now on
         db.session.commit()
         return jsonify({"message": "Two-factor sign-in is on", "enabled": True}), 200
 
@@ -418,7 +459,7 @@ class DeveloperTwoFactorAPI(MethodView):
         data = request.get_json(silent=True) or {}
         if not bcrypt.check_password_hash(dev.password, data.get("password") or ""):
             return jsonify({"error": "Your password is not correct"}), 403
-        if not dev.totp_enabled or verify(dev.totp_secret, data.get("code"), last_counter=dev.totp_last_counter) is None:
+        if not dev.totp_enabled or verify(_developer_secret(dev.totp_secret), data.get("code"), last_counter=dev.totp_last_counter) is None:
             return jsonify({"error": "That code is not right"}), 403
         dev.totp_enabled = False
         dev.totp_secret = None
@@ -495,6 +536,20 @@ class SchoolListCreateAPI(MethodView):
         if plan not in SCHOOL_PLANS:
             return jsonify({"error": "plan must be one of: " + ", ".join(SCHOOL_PLANS)}), 400
 
+        # Where the school's data lives. "platform" is the default; "external" uses a
+        # database on the school's own server. The external connection is tested here,
+        # before anything is saved, so a bad connection leaves nothing behind.
+        database_mode = str(data.get("database_mode") or "platform").strip().lower()
+        if database_mode not in ("platform", "external"):
+            return jsonify({"error": "database_mode must be platform or external"}), 400
+        external_cleaned = None
+        if database_mode == "external":
+            from utils.db_connection_admin import check_external_database
+            external_cleaned, error = check_external_database(data.get("external_database") or {})
+            if error:
+                body, status = error
+                return jsonify(body), status
+
         school = School(
             school_code=generate_school_code(),
             tenant_id=tenant_id,
@@ -540,14 +595,30 @@ class SchoolListCreateAPI(MethodView):
         )
 
         try:
-            provisioned = provision_school_database(snapshot, admin_values)
-        except Exception:
+            if external_cleaned is None:
+                provisioned = provision_school_database(snapshot, admin_values)
+            else:
+                from utils.db_connection_admin import provision_external_school
+                provisioned = provision_external_school(
+                    snapshot, admin_values, external_cleaned,
+                    actor=getattr(request, "developer_username", None),
+                )
+        except Exception as exc:
             logger.exception("School database provisioning failed for %s", snapshot["school_code"])
-            drop_school_database(snapshot["database_name"])
+            from utils.db_policy import sanitize_error
+            reason = sanitize_error(
+                exc, secrets=[(external_cleaned or {}).get("password")]
+            )
+            if external_cleaned is None:
+                drop_school_database(snapshot["database_name"])
             with platform_scope():
                 School.query.filter_by(id=snapshot["id"]).delete()
                 _session_commit()
-            return jsonify({"error": "Could not create the school's database. Nothing was saved."}), 500
+            # The reason is for the developer only, and never contains a password.
+            return jsonify({
+                "error": "Could not create the school's database. Nothing was saved.",
+                "reason": reason,
+            }), 500
 
         with platform_scope():
             school = School.query.get(snapshot["id"])
@@ -559,6 +630,10 @@ class SchoolListCreateAPI(MethodView):
                 {
                     "message": "School created",
                     "school": school_dict,
+                    "database": {
+                        "location": "own_server" if external_cleaned else "platform",
+                        "host": external_cleaned["host"] if external_cleaned else None,
+                    },
                     "admin_login": {
                         "school_code": school_dict["school_code"],
                         "tenant_id": tenant_id,
@@ -1207,3 +1282,16 @@ class SchoolPlanAPI(MethodView):
         )
         audit("school.plan_change", school=school, detail=summary)
         return jsonify({"message": f"Plan set to {plan}", "school": school.to_dict()}), 200
+
+
+class DeveloperSessionAPI(MethodView):
+    """The developer's idle and maximum session times. Calling it renews the idle window."""
+
+    decorators = [developer_required]
+
+    def get(self):
+        return jsonify({
+            "idle_minutes": DEVELOPER_IDLE_MINUTES,
+            "max_hours": DEVELOPER_MAX_HOURS,
+            "warning_seconds": DEVELOPER_WARNING_SECONDS,
+        }), 200

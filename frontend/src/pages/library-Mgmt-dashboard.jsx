@@ -4,6 +4,7 @@ import { useSectionInUrl } from "../controllers/useSectionInUrl";
 import { useDashboardAccess } from "../controllers/Auth/useDashboardAccess";
 import DashboardSwitcher from "../components/DashboardSwitcher";
 import { useState, useEffect } from "react";
+import ActivityLogsPanel from "../components/ActivityLogsPanel";
 import { APP_YEAR, FILE_BASE_URL } from "../config/appConfig";
 import SettingsPanel from "../components/SettingsPanel";
 import { useDashboardUI } from "../controllers/useDashboardUI";
@@ -686,7 +687,7 @@ function AdminDashboard() {
   }, [setSidebarOpen]);
 
   return (
-    <div className="flex min-h-screen w-full overflow-x-hidden bg-gray-50 dark:bg-slate-950">
+    <div className="field-theme flex min-h-screen w-full overflow-x-hidden bg-gray-50 dark:bg-slate-950">
       {/* MOBILE OVERLAY */}
       {sidebarOpen && (
         <div
@@ -735,7 +736,6 @@ function AdminDashboard() {
           aria-label="Library management navigation"
           className="min-h-0 flex-1 space-y-2 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden overflow-y-auto overscroll-contain px-3 py-4 text-sm [scrollbar-width:thin]"
         >
-          <DashboardSwitcher expanded={sidebarExpanded} />
           {[
             {
               title: "MAIN",
@@ -843,6 +843,9 @@ function AdminDashboard() {
           ))}
 
         </nav>
+        <div className="shrink-0 border-t border-gray-100 px-2 py-3 dark:border-slate-700">
+          <DashboardSwitcher expanded={sidebarExpanded} />
+        </div>
 
         {/* FOOTER */}
         <div
@@ -1209,6 +1212,10 @@ function AdminDashboard() {
           )}
         </div>
         {/* ================= LIBRARY DASHBOARD ================= */}
+        {activeSection === "activity-logs" && (
+          <ActivityLogsPanel fetchWithAuth={fetchWithAuth} showToast={showToast} dashboard="Library" title="Activity logs" />
+        )}
+
         {activeSection === "dashboard" && (
           <section className="space-y-6 p-4 sm:p-6">
             {/* HEADER */}

@@ -174,7 +174,14 @@ export function useStudentFeeDetails({ fetchWithAuth, showToast }) {
           throw new Error(data?.error || "Failed to record payment");
         }
 
-        showToast?.("Payment recorded", "success");
+        const parts = Array.isArray(data.allocations) ? data.allocations.length : 0;
+        const pending = Number(data.remaining_pending ?? 0);
+        showToast?.(
+          parts > 1
+            ? `Payment recorded across ${parts} installments. Pending now ₹${pending.toLocaleString("en-IN", { minimumFractionDigits: 2 })}`
+            : `Payment recorded. Pending now ₹${pending.toLocaleString("en-IN", { minimumFractionDigits: 2 })}`,
+          "success",
+        );
         await load(studentId);
         return true;
       } catch (err) {
@@ -213,6 +220,21 @@ export function useStudentFeeDetails({ fetchWithAuth, showToast }) {
     [student, paymentForm, recordPayment, cancelPayment],
   );
 
+  // Pay everything that is still pending in one payment. The server spreads the amount over
+  // the open installments, oldest due first, and saves one receipt for the whole payment.
+  const submitTotalPayment = useCallback(async () => {
+    if (!student) return false;
+    const pending = Number(summary?.total_pending || 0);
+    if (pending <= 0) return false;
+    const ok = await recordPayment(student.id, {
+      ...paymentForm,
+      amount: pending.toFixed(2),
+      installment_id: null,
+    });
+    if (ok) cancelPayment();
+    return ok;
+  }, [student, summary, paymentForm, recordPayment, cancelPayment]);
+
   return {
     open,
     loading,
@@ -238,6 +260,7 @@ export function useStudentFeeDetails({ fetchWithAuth, showToast }) {
     togglePayment,
     cancelPayment,
     submitPayment,
+    submitTotalPayment,
   };
 }
 

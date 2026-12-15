@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { getSchoolProfile, refreshSchoolProfileOnce, subscribeSchoolProfile } from "../lib/schoolProfile";
 import { getCurrentUserCode } from "./UserIdInUrl";
 import ProfileModal from "./ProfileModal";
+import TwoFactorSettings from "./auth/TwoFactorSettings";
 
 // Shared Settings section for every dashboard
 export default function SettingsPanel({
@@ -218,6 +219,9 @@ export default function SettingsPanel({
           </button>
         </div>
       </section>
+
+      {/* TWO-STEP SIGN-IN (authenticator app) */}
+      <TwoFactorSettings />
 
       {/* SESSION */}
       <section className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-800">

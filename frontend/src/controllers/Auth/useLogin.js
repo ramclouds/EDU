@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import toast from "react-hot-toast";
 import { BASE_URL } from "../../config/appConfig";
 import {
@@ -20,10 +20,35 @@ export function useLogin() {
   // Shown as an inline banner on the login page instead of (or in
   const [loginNotice, setLoginNotice] = useState(null);
 
-  // ================= LOGIN =================
+  // Two-step sign-in: when the account has an authenticator app on, the password is
+  // accepted first and then the 6-digit code is asked for on the same page.
+  const [otpRequired, setOtpRequired] = useState(false);
+  const [otp, setOtp] = useState("");
+
+  // The idle guard sends people here after an inactivity sign-out, so say why.
+  useEffect(() => {
+    const reason = new URLSearchParams(window.location.search).get("reason");
+    const messages = {
+      inactive: "You were signed out because you were inactive. Please sign in again.",
+      suspended: "This school's account is suspended or its subscription has expired. Contact support to continue.",
+      expired: "Your session reached its maximum length. Please sign in again.",
+    };
+    if (messages[reason]) setLoginNotice({ type: "error", message: messages[reason] });
+  }, []);
+
+  const cancelOtp = () => {
+    setOtpRequired(false);
+    setOtp("");
+    setLoginNotice(null);
+  };
+
   const login = async () => {
     if (!identifier || !password) {
       toast.error("Please fill all fields");
+      return;
+    }
+    if (otpRequired && !/^\d{6}$/.test(otp.trim())) {
+      setLoginNotice({ type: "error", message: "Enter the 6-digit code from your authenticator app." });
       return;
     }
 
@@ -43,13 +68,31 @@ export function useLogin() {
             password,
             // Optional: only schools onboarded through the Developer
             school_code: schoolCode || undefined,
+            // Second step, when two-step sign-in is on for this account
+            otp: otpRequired ? otp.trim() : undefined,
           }),
         }
       );
 
       const data = await response.json();
 
+      // Password accepted, but this account also needs the authenticator code.
+      if (data.requires_2fa && response.ok) {
+        setOtp("");
+        setOtpRequired(true);
+        return;
+      }
+
       if (!response.ok) {
+        if (data.error_code === "TWO_FACTOR_INVALID") {
+          setOtp("");
+          setLoginNotice({ type: "error", message: data.error });
+          return;
+        }
+        if (data.error_code === "ENCRYPTION_KEY_MISSING" || data.error_code === "AUTH_INTERNAL_ERROR") {
+          setLoginNotice({ type: "error", message: data.error });
+          return;
+        }
         // The backend blocks login (and issues no token) whenever the
         if (data.error_code === "DASHBOARD_ACCESS_DENIED") {
           setLoginNotice({
@@ -246,6 +289,11 @@ export function useLogin() {
   };
 
   return {
+    otpRequired,
+    otp,
+    setOtp,
+    cancelOtp,
+
     identifier,
     setIdentifier,
 

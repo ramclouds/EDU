@@ -1,6 +1,7 @@
 # ACCOUNTS MODULE
 
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 import re
 import uuid
 
@@ -32,6 +33,13 @@ from utils.studentDetails import (
     Batch,
     Division,
     Section,
+)
+from utils.fee_schedule import (
+    FeeScheduleError,
+    allocate_payment,
+    build_schedule,
+    schedule_total,
+    to_money,
 )
 
 import logging
@@ -257,25 +265,6 @@ def _all_staff_persons():
     return [p for p in people if p]
 
 
-def _students_in_batch(batch_id):
-    # All students whose current academic record places them in the
-    if batch_id is None:
-        return Student.query.filter(Student.status == "Active").all()
-
-    rows = (
-        db.session.query(Student)
-        .join(StudentAcademicRecord, StudentAcademicRecord.student_id == Student.id)
-        .join(AcademicClass, AcademicClass.id == StudentAcademicRecord.academic_class_id)
-        .filter(
-            StudentAcademicRecord.is_current.is_(True),
-            AcademicClass.batch_id == batch_id,
-            Student.status == "Active",
-        )
-        .all()
-    )
-    return rows
-
-
 def _refresh_overdue_installments():
     # Flip any Pending/Partial installment whose due date has passed
     today = date.today()
@@ -403,8 +392,19 @@ def _alert_super_admins(current_user, action, description):
 
 
 # ============================= MODELS =============================
+FEE_CATEGORIES = (
+    "Tuition", "Admission", "Transport", "Hostel", "Exam", "Library",
+    "Lab", "Sports", "Miscellaneous",
+)
+PLAN_TYPES_DB = ("Annual", "Midterm", "Monthly", "Installments")
+PAYMENT_MODES = ("Cash", "Card", "UPI", "Bank Transfer", "Cheque", "Online")
+
+
 class FeeStructure(db.Model):
-    # A reusable fee template - e.g. "Class 10 Term 1 Tuition, due
+    # A fee plan for a scope: one student, one section, one class, or the whole
+    # school, in one academic year. It is split into dated FeeStructureItem rows
+    # (annual, midterm, monthly or custom installments) that Apply turns into
+    # per-student FeeInstallment rows.
 
     __tablename__ = "fee_structures"
 
@@ -415,21 +415,30 @@ class FeeStructure(db.Model):
 
     name = db.Column(db.String(120), nullable=False)
     fee_category = db.Column(
-        db.Enum(
-            "Tuition", "Admission", "Transport", "Hostel", "Exam", "Library",
-            "Lab", "Sports", "Miscellaneous",
-        ),
-        default="Tuition",
-        nullable=False,
+        db.Enum(*FEE_CATEGORIES), default="Tuition", nullable=False,
     )
     academic_year = db.Column(db.String(20))
 
+    # Total per student. Always equals the sum of the items.
     amount = db.Column(db.Numeric(10, 2), nullable=False)
+    # First due date. Kept for list views and older rows.
     due_date = db.Column(db.Date, nullable=False)
 
-    # Null = applies to every active student in the school.
+    plan_type = db.Column(db.Enum(*PLAN_TYPES_DB), default="Annual", nullable=True)
+
+    # Scope. batch_id is the academic year. The rest narrow the students.
+    # student_id wins over division/section. Null everywhere = whole school.
     batch_id = db.Column(
-        db.Integer, db.ForeignKey("batches.id", ondelete="SET NULL")
+        db.Integer, db.ForeignKey("batches.id", ondelete="SET NULL"), index=True
+    )
+    division_id = db.Column(
+        db.Integer, db.ForeignKey("divisions.id", ondelete="SET NULL"), index=True
+    )
+    section_id = db.Column(
+        db.Integer, db.ForeignKey("sections.id", ondelete="SET NULL"), index=True
+    )
+    student_id = db.Column(
+        db.Integer, db.ForeignKey("students.id", ondelete="CASCADE"), index=True
     )
 
     description = db.Column(db.String(255))
@@ -438,13 +447,40 @@ class FeeStructure(db.Model):
     created_by = db.Column(db.Integer, db.ForeignKey("admins.id"))
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
+    items = db.relationship(
+        "FeeStructureItem",
+        backref="structure",
+        order_by="FeeStructureItem.sequence_no",
+        cascade="all, delete-orphan",
+        lazy="select",
+    )
     installments = db.relationship(
         "FeeInstallment", backref="source_structure", lazy="dynamic"
     )
 
 
+class FeeStructureItem(db.Model):
+    # One dated payment inside a fee structure, e.g. "Midterm 2 of 2" due 10 Dec.
+
+    __tablename__ = "fee_structure_items"
+
+    id = db.Column(db.Integer, primary_key=True)
+    school_id = db.Column(
+        db.Integer, db.ForeignKey("schools.id"), nullable=True, index=True
+    )
+    structure_id = db.Column(
+        db.Integer, db.ForeignKey("fee_structures.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    sequence_no = db.Column(db.Integer, nullable=False)
+    title = db.Column(db.String(120), nullable=False)
+    amount = db.Column(db.Numeric(10, 2), nullable=False)
+    due_date = db.Column(db.Date, nullable=False)
+
+
 class FeeInstallment(db.Model):
-    # One fee due for one student - a term fee, an admission fee, a bus
+    # One fee due for one student: a term fee, an admission fee, a bus, or one
+    # dated payment that came from a fee structure.
 
     __tablename__ = "fee_installments"
 
@@ -457,10 +493,15 @@ class FeeInstallment(db.Model):
         db.Integer, db.ForeignKey("students.id", ondelete="CASCADE"), nullable=False
     )
 
-    # Set when this installment was generated by "Apply" on a
+    # Set when this installment was generated by "Apply" on a fee structure.
     source_structure_id = db.Column(
         db.Integer, db.ForeignKey("fee_structures.id", ondelete="SET NULL")
     )
+    # Which dated item of that structure this row is (null for manual fees).
+    structure_item_id = db.Column(
+        db.Integer, db.ForeignKey("fee_structure_items.id", ondelete="SET NULL"), index=True
+    )
+    sequence_no = db.Column(db.Integer)
 
     title = db.Column(db.String(120), nullable=False)  # "Term 1 Tuition", "Bus Fee Q2"
     fee_category = db.Column(
@@ -554,6 +595,8 @@ class FeePayment(db.Model):
     transaction_ref = db.Column(db.String(100))
 
     payment_date = db.Column(db.Date, default=date.today, nullable=False)
+    # Full time the payment was taken (UTC). Two payments on the same day are told apart by this.
+    paid_at = db.Column(db.DateTime, default=datetime.utcnow)
 
     status = db.Column(
         db.Enum("Success", "Refunded", "Cancelled"), default="Success", nullable=False
@@ -563,6 +606,15 @@ class FeePayment(db.Model):
 
     received_by = db.Column(db.Integer, db.ForeignKey("admins.id"))
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+FEE_WORDS = ("fee", "tuition", "installment", "instalment")
+
+
+def _is_fee_text(text):
+    """True when a category describes school fees, which must come from fee payments."""
+    lowered = str(text or "").lower()
+    return any(word in lowered for word in FEE_WORDS)
 
 
 class SalaryStructure(db.Model):
@@ -754,6 +806,8 @@ def serialize_installment(installment):
         "id": installment.id,
         "student_id": installment.student_id,
         "source_structure_id": installment.source_structure_id,
+        "structure_item_id": installment.structure_item_id,
+        "sequence_no": installment.sequence_no,
         "title": installment.title,
         "fee_category": installment.fee_category,
         "academic_year": installment.academic_year,
@@ -780,6 +834,7 @@ def serialize_payment(payment):
         "payment_mode": payment.payment_mode,
         "transaction_ref": payment.transaction_ref,
         "payment_date": payment.payment_date.isoformat() if payment.payment_date else None,
+        "paid_at": payment.paid_at.isoformat() if getattr(payment, "paid_at", None) else None,
         "status": payment.status,
         "remarks": payment.remarks,
         "created_at": payment.created_at.isoformat() if payment.created_at else None,
@@ -830,25 +885,6 @@ def serialize_payslip(payslip):
         "remarks": payslip.remarks,
         "created_at": payslip.created_at.isoformat() if payslip.created_at else None,
     }
-
-
-def serialize_fee_structure(structure, target_count=None):
-    row = {
-        "id": structure.id,
-        "name": structure.name,
-        "fee_category": structure.fee_category,
-        "academic_year": structure.academic_year,
-        "amount": float(structure.amount or 0),
-        "due_date": structure.due_date.isoformat() if structure.due_date else None,
-        "batch_id": structure.batch_id,
-        "description": structure.description,
-        "is_active": structure.is_active,
-        "applied_count": structure.installments.count(),
-        "created_at": structure.created_at.isoformat() if structure.created_at else None,
-    }
-    if target_count is not None:
-        row["target_count"] = target_count
-    return row
 
 
 def serialize_transaction(txn):
@@ -943,7 +979,9 @@ class StudentFeeOverviewAPI(MethodView):
 
             total_billed = sum(i.net_payable() for i in installments)
             total_paid = sum(float(p.amount or 0) for p in payments if p.status == "Success")
-            total_pending = round(max(total_billed - total_paid, 0), 2)
+            total_pending = round(
+                sum(i.balance() for i in installments if i.status != "Waived"), 2
+            )
             overdue_count = sum(1 for i in installments if i.status == "Overdue")
 
             return (
@@ -1192,8 +1230,34 @@ class FeeInstallmentDetailAPI(MethodView):
             return jsonify({"success": False, "error": "Database error"}), 500
 
 
+def _open_installments(student_id):
+    # Installments still owing money, oldest due first. Waived ones never owe anything.
+    return (
+        FeeInstallment.query.filter(
+            FeeInstallment.school_id == current_school_id(),
+            FeeInstallment.student_id == student_id,
+            FeeInstallment.status.in_(["Pending", "Partial", "Overdue"]),
+        )
+        .order_by(FeeInstallment.due_date.asc(), FeeInstallment.id.asc())
+        .all()
+    )
+
+
+def _next_due_installment(installments):
+    for installment in installments:
+        if installment.status in ("Pending", "Partial", "Overdue") and installment.balance() > 0:
+            return installment
+    return None
+
+
 class FeePaymentListAPI(MethodView):
-    """GET/POST /api/accounts/students/<student_id>/payments"""
+    """GET/POST /api/accounts/students/<student_id>/payments
+
+    A payment with installment_id is applied to that installment. A payment
+    without one is allocated across the student's open installments, oldest due
+    first, so a single payment can clear several installments in order. Each slice
+    is saved as its own payment row under one receipt number.
+    """
 
     @login_required
     def get(self, student_id):
@@ -1225,51 +1289,78 @@ class FeePaymentListAPI(MethodView):
             if amount is None or amount <= 0:
                 return jsonify({"success": False, "error": "A valid amount is required"}), 400
 
-            installment = None
+            payment_mode = _clean_str(data.get("payment_mode")) or "Cash"
+            if payment_mode not in PAYMENT_MODES:
+                return jsonify({"success": False, "error": "Choose a valid payment mode"}), 400
+
+            allocations = []  # [(installment, amount)]
             installment_id = data.get("installment_id")
+
             if installment_id:
                 installment = scoped_get(FeeInstallment, installment_id)
-                if not installment or installment.student_id != int(student_id):
+                if not installment or installment.student_id != student.id:
                     return jsonify({"success": False, "error": "Installment not found for this student"}), 404
-
+                if installment.status == "Waived":
+                    return jsonify({"success": False, "error": "This installment is waived"}), 400
+                if installment.balance() <= 0:
+                    return jsonify({"success": False, "error": "This installment is already paid"}), 400
                 if amount > installment.balance() + 0.01:
                     return (
                         jsonify(
                             {
                                 "success": False,
-                                "error": f"Amount exceeds the outstanding balance of {installment.balance()}",
+                                "error": f"Amount exceeds the outstanding balance of ₹{installment.balance():,.2f}",
                             }
                         ),
                         400,
                     )
+                allocations.append((installment, amount))
+            else:
+                open_rows = _open_installments(student.id)
+                try:
+                    split = allocate_payment(
+                        [(inst, inst.balance()) for inst in open_rows], amount
+                    )
+                except FeeScheduleError as exc:
+                    return jsonify({"success": False, "error": str(exc)}), 400
+                allocations = [(inst, float(take)) for inst, take in split]
 
-            payment = FeePayment(
-                school_id=current_school_id(),
-                student_id=student_id,
-                installment_id=installment.id if installment else None,
-                receipt_number=_gen_reference("RCPT"),
-                amount=amount,
-                payment_mode=_clean_str(data.get("payment_mode")) or "Cash",
-                transaction_ref=_clean_str(data.get("transaction_ref")) or None,
-                payment_date=_parse_date(data.get("payment_date")) or date.today(),
-                remarks=_clean_str(data.get("remarks")) or None,
-                received_by=getattr(current_user, "id", None),
-            )
+            receipt_number = _gen_reference("RCPT")
+            payment_date = _parse_date(data.get("payment_date")) or date.today()
+            transaction_ref = _clean_str(data.get("transaction_ref")) or None
+            remarks = _clean_str(data.get("remarks")) or None
 
-            db.session.add(payment)
-
-            if installment:
-                installment.paid_amount = round(float(installment.paid_amount or 0) + amount, 2)
+            payments = []
+            for installment, part in allocations:
+                payment = FeePayment(
+                    school_id=current_school_id(),
+                    student_id=student.id,
+                    installment_id=installment.id,
+                    receipt_number=receipt_number,
+                    amount=part,
+                    payment_mode=payment_mode,
+                    transaction_ref=transaction_ref,
+                    payment_date=payment_date,
+                    remarks=remarks,
+                    received_by=getattr(current_user, "id", None),
+                )
+                db.session.add(payment)
+                payments.append(payment)
+                installment.paid_amount = round(float(installment.paid_amount or 0) + part, 2)
                 installment.refresh_status()
 
             db.session.commit()
+
+            remaining_pending = round(
+                sum(i.balance() for i in _open_installments(student.id)), 2
+            )
 
             _log_accounts_activity(
                 current_user,
                 action="fee_payment_recorded",
                 description=(
-                    f"Recorded payment of ₹{amount} ({payment.payment_mode}, "
-                    f"receipt #{payment.receipt_number}) for student #{student.student_id}"
+                    f"Recorded payment of ₹{amount} ({payment_mode}, receipt #{receipt_number}) "
+                    f"for student #{student.student_id} across {len(allocations)} installment(s)"
                 ),
             )
 
@@ -1277,9 +1368,8 @@ class FeePaymentListAPI(MethodView):
                 student,
                 title="Payment Slip Generated",
                 message=(
-                    f"Payment of ₹{amount} received via {payment.payment_mode}. "
-                    f"Receipt #{payment.receipt_number}."
-                    + (f" Balance remaining: ₹{installment.balance()}." if installment else "")
+                    f"Payment of ₹{amount:,.2f} received via {payment_mode}. "
+                    f"Receipt #{receipt_number}. Pending fees now: ₹{remaining_pending:,.2f}."
                 ),
                 notif_type="payment_received",
             )
@@ -1289,21 +1379,37 @@ class FeePaymentListAPI(MethodView):
                     {
                         "success": True,
                         "message": "Payment recorded",
-                        "payment": serialize_payment(payment),
-                        "installment": serialize_installment(installment) if installment else None,
+                        "receipt_number": receipt_number,
+                        "payment": serialize_payment(payments[0]),
+                        "payments": [serialize_payment(p) for p in payments],
+                        "allocations": [
+                            {
+                                "installment_id": inst.id,
+                                "title": inst.title,
+                                "sequence_no": inst.sequence_no,
+                                "amount": float(part),
+                                "status": inst.status,
+                                "balance": inst.balance(),
+                            }
+                            for inst, part in allocations
+                        ],
+                        "installment": (
+                            serialize_installment(allocations[0][0]) if installment_id else None
+                        ),
+                        "remaining_pending": remaining_pending,
                     }
                 ),
                 201,
             )
 
-        except SQLAlchemyError as e:
+        except SQLAlchemyError:
             logger.exception("DB error recording payment")
             db.session.rollback()
             return jsonify({"success": False, "error": "Database error"}), 500
 
 
 class FeePaymentDetailAPI(MethodView):
-    """GET/DELETE /api/accounts/payments/<payment_id>  (delete = void/refund)"""
+    """GET/DELETE /api/accounts/payments/<payment_id>  (delete = refund/void, once only)"""
 
     @login_required
     def get(self, payment_id):
@@ -1328,6 +1434,12 @@ class FeePaymentDetailAPI(MethodView):
             if not payment:
                 return jsonify({"success": False, "error": "Payment not found"}), 404
 
+            if payment.status != "Success":
+                return (
+                    jsonify({"success": False, "error": f"This payment is already {payment.status.lower()}"}),
+                    400,
+                )
+
             payment.status = "Refunded"
 
             if payment.installment_id:
@@ -1349,10 +1461,108 @@ class FeePaymentDetailAPI(MethodView):
 
             return jsonify({"success": True, "message": "Payment marked as refunded"}), 200
 
-        except SQLAlchemyError as e:
+        except SQLAlchemyError:
             logger.exception("DB error voiding payment")
             db.session.rollback()
             return jsonify({"success": False, "error": "Database error"}), 500
+
+
+class StudentSchoolFeesAPI(MethodView):
+    """GET /api/accounts/students/<student_id>/school-fees
+
+    The student's own school fee schedule for the student dashboard. A student may
+    read only their own record. Accounts staff may read any student in their school.
+    """
+
+    @login_required
+    def get(self, student_id):
+        caller = getattr(request, "user", None)
+        student = scoped_get(Student, student_id)
+        if not student:
+            return jsonify({"success": False, "error": "Student not found"}), 404
+
+        if isinstance(caller, Student):
+            if caller.id != student.id:
+                return jsonify({"success": False, "error": "Forbidden"}), 403
+        else:
+            _, access_error = authorize_accounts_admin("read")
+            if access_error:
+                return access_error
+
+        try:
+            _refresh_overdue_installments()
+
+            installments = (
+                FeeInstallment.query.filter_by(school_id=current_school_id(), student_id=student.id)
+                .order_by(FeeInstallment.due_date.asc(), FeeInstallment.id.asc())
+                .all()
+            )
+            payments = (
+                FeePayment.query.filter_by(school_id=current_school_id(), student_id=student.id)
+                .order_by(FeePayment.payment_date.desc(), FeePayment.id.desc())
+                .all()
+            )
+
+            open_rows = [i for i in installments if i.status != "Waived"]
+            next_due = _next_due_installment(installments)
+
+            return (
+                jsonify(
+                    {
+                        "success": True,
+                        "summary": {
+                            "total_billed": round(sum(i.net_payable() for i in open_rows), 2),
+                            "total_paid": round(
+                                sum(float(p.amount or 0) for p in payments if p.status == "Success"), 2
+                            ),
+                            "total_pending": round(sum(i.balance() for i in open_rows), 2),
+                            "overdue_installments": sum(1 for i in open_rows if i.status == "Overdue"),
+                            "installment_count": len(installments),
+                        },
+                        "next_due": serialize_installment(next_due) if next_due else None,
+                        "installments": [serialize_installment(i) for i in installments],
+                        "payments": [serialize_payment(p) for p in payments if p.status == "Success"],
+                    }
+                ),
+                200,
+            )
+
+        except SQLAlchemyError:
+            logger.exception("DB error loading student school fees")
+            db.session.rollback()
+            return jsonify({"success": False, "error": "Database error"}), 500
+
+
+def fee_totals(academic_year=None):
+    """The one set of fee totals every accounts screen uses, so they always agree.
+
+    billed      : what the open fees add up to (waived fees are not counted)
+    collected   : successful payments made against those fees
+    outstanding : what is still owed (the sum of each open fee's balance)
+    collection_rate : collected as a percentage of billed
+    """
+    query = FeeInstallment.query.filter(FeeInstallment.school_id == current_school_id())
+    if academic_year:
+        query = query.filter(FeeInstallment.academic_year == academic_year)
+    open_rows = [i for i in query.all() if i.status != "Waived"]
+    open_ids = {i.id for i in open_rows}
+
+    payments = FeePayment.query.filter(
+        FeePayment.school_id == current_school_id(), FeePayment.status == "Success"
+    ).all()
+    if academic_year:
+        collected = sum(float(p.amount or 0) for p in payments if p.installment_id in open_ids)
+    else:
+        # Payments that are not tied to a fee (older records) count when the view is the whole school.
+        collected = sum(
+            float(p.amount or 0) for p in payments if p.installment_id is None or p.installment_id in open_ids
+        )
+
+    billed = round(sum(i.net_payable() for i in open_rows), 2)
+    collected = round(collected, 2)
+    outstanding = round(sum(i.balance() for i in open_rows), 2)
+    rate = round(collected / billed * 100, 1) if billed > 0 else 0.0
+    return {"billed": billed, "collected": collected, "outstanding": outstanding, "collection_rate": rate}
 
 
 class FeeDashboardSummaryAPI(MethodView):
@@ -1369,14 +1579,7 @@ class FeeDashboardSummaryAPI(MethodView):
 
             today = date.today()
 
-            total_outstanding = (
-                db.session.query(
-                    func.coalesce(func.sum(FeeInstallment.amount + FeeInstallment.late_fee
-                                            - FeeInstallment.discount - FeeInstallment.paid_amount), 0)
-                )
-                .filter(FeeInstallment.status.in_(["Pending", "Partial", "Overdue"]))
-                .scalar()
-            )
+            total_outstanding = fee_totals()["outstanding"]
 
             overdue_count = FeeInstallment.query.filter_by(school_id=current_school_id(), status="Overdue").count()
 
@@ -1445,8 +1648,11 @@ class StaffSalaryOverviewAPI(MethodView):
             return jsonify({"success": False, "error": "Staff member not found"}), 404
 
         structure = (
-            SalaryStructure.query.filter(SalaryStructure.school_id == current_school_id(), 
-                record_type=record_type, record_id=record_id, is_current=True
+            SalaryStructure.query.filter(
+                SalaryStructure.school_id == current_school_id(),
+                SalaryStructure.record_type == record_type,
+                SalaryStructure.record_id == record_id,
+                SalaryStructure.is_current.is_(True),
             )
             .order_by(SalaryStructure.effective_from.desc())
             .first()
@@ -1492,8 +1698,11 @@ class SalaryStructureAPI(MethodView):
             return access_error
 
         structure = (
-            SalaryStructure.query.filter(SalaryStructure.school_id == current_school_id(), 
-                record_type=record_type, record_id=record_id, is_current=True
+            SalaryStructure.query.filter(
+                SalaryStructure.school_id == current_school_id(),
+                SalaryStructure.record_type == record_type,
+                SalaryStructure.record_id == record_id,
+                SalaryStructure.is_current.is_(True),
             )
             .order_by(SalaryStructure.effective_from.desc())
             .first()
@@ -1527,8 +1736,11 @@ class SalaryStructureAPI(MethodView):
                 return jsonify({"success": False, "error": "A valid basic salary is required"}), 400
 
             # Supersede any previous current structure rather than
-            SalaryStructure.query.filter(SalaryStructure.school_id == current_school_id(), 
-                record_type=record_type, record_id=record_id, is_current=True
+            SalaryStructure.query.filter(
+                SalaryStructure.school_id == current_school_id(),
+                SalaryStructure.record_type == record_type,
+                SalaryStructure.record_id == record_id,
+                SalaryStructure.is_current.is_(True),
             ).update({"is_current": False})
 
             structure = SalaryStructure(
@@ -1611,8 +1823,12 @@ class PayslipListAPI(MethodView):
             month = int(data.get("month") or date.today().month)
             year = int(data.get("year") or date.today().year)
 
-            if Payslip.query.filter(Payslip.school_id == current_school_id(), 
-                record_type=record_type, record_id=record_id, month=month, year=year
+            if Payslip.query.filter(
+                Payslip.school_id == current_school_id(),
+                Payslip.record_type == record_type,
+                Payslip.record_id == record_id,
+                Payslip.month == month,
+                Payslip.year == year,
             ).first():
                 return (
                     jsonify({"success": False, "error": "A payslip for this month already exists"}),
@@ -1620,8 +1836,11 @@ class PayslipListAPI(MethodView):
                 )
 
             structure = (
-                SalaryStructure.query.filter(SalaryStructure.school_id == current_school_id(), 
-                    record_type=record_type, record_id=record_id, is_current=True
+                SalaryStructure.query.filter(
+                    SalaryStructure.school_id == current_school_id(),
+                    SalaryStructure.record_type == record_type,
+                    SalaryStructure.record_id == record_id,
+                    SalaryStructure.is_current.is_(True),
                 )
                 .order_by(SalaryStructure.effective_from.desc())
                 .first()
@@ -1894,6 +2113,12 @@ class AccountsTransactionListAPI(MethodView):
                 return jsonify({"success": False, "error": "entry_type must be Income or Expense"}), 400
             if not category:
                 return jsonify({"success": False, "error": "Category is required"}), 400
+            if entry_type == "Income" and _is_fee_text(category):
+                return jsonify({
+                    "success": False,
+                    "error": "Fee income is recorded from Fee Collection (payments), not as an income entry. "
+                             "Use a non-fee category for other income.",
+                }), 400
             if amount is None or amount <= 0:
                 return jsonify({"success": False, "error": "A valid amount is required"}), 400
 
@@ -1971,6 +2196,11 @@ class AccountsTransactionDetailAPI(MethodView):
 
             if "category" in data:
                 transaction.category = _clean_str(data.get("category")) or transaction.category
+                if transaction.entry_type == "Income" and _is_fee_text(transaction.category):
+                    return jsonify({
+                        "success": False,
+                        "error": "Fee income is recorded from Fee Collection (payments), not as an income entry.",
+                    }), 400
             if "amount" in data:
                 amount = _parse_amount(data.get("amount"))
                 if amount is not None:
@@ -2076,7 +2306,245 @@ class AccountsBatchOptionsAPI(MethodView):
         )
 
 
-# FEE STRUCTURE TEMPLATES (bulk billing)
+# FEE STRUCTURE SCOPE + VALIDATION
+def _students_for_scope(batch_id=None, division_id=None, section_id=None, student_id=None):
+    # Active students the fee applies to. A student scope wins; otherwise the
+    # current academic record is matched against the academic year, class
+    # (division) and section. Missing filters mean "all".
+    if student_id:
+        student = db.session.get(Student, int(student_id))
+        return [student] if student and student.status == "Active" else []
+
+    query = (
+        db.session.query(Student)
+        .join(StudentAcademicRecord, StudentAcademicRecord.student_id == Student.id)
+        .join(AcademicClass, AcademicClass.id == StudentAcademicRecord.academic_class_id)
+        .filter(
+            StudentAcademicRecord.is_current.is_(True),
+            Student.status == "Active",
+        )
+    )
+    if batch_id:
+        query = query.filter(AcademicClass.batch_id == int(batch_id))
+    if division_id:
+        query = query.filter(AcademicClass.division_id == int(division_id))
+    if section_id:
+        query = query.filter(AcademicClass.section_id == int(section_id))
+
+    return query.distinct().order_by(Student.first_name, Student.last_name).all()
+
+
+def _students_in_batch(batch_id):
+    # Kept for the pending fees and summary code paths that filter by year only.
+    return _students_for_scope(batch_id=batch_id)
+
+
+def _structure_students(structure):
+    return _students_for_scope(
+        batch_id=structure.batch_id,
+        division_id=structure.division_id,
+        section_id=structure.section_id,
+        student_id=structure.student_id,
+    )
+
+
+def _optional_id(value):
+    # Accepts 12, "12", "" or None. Returns an int or None. Raises FeeScheduleError on junk.
+    if value in (None, "", "null", "None"):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        raise FeeScheduleError("Scope ids must be numbers")
+
+
+def _parse_structure_payload(data):
+    # Validates a create / preview payload. Returns a dict of clean fields plus the
+    # built schedule. Raises FeeScheduleError with an admin-facing message.
+    name = _clean_str(data.get("name"))
+    if not name:
+        raise FeeScheduleError("Name is required")
+
+    fee_category = _clean_str(data.get("fee_category")) or "Tuition"
+    if fee_category not in FEE_CATEGORIES:
+        raise FeeScheduleError("Choose a valid fee category")
+
+    plan_type = _clean_str(data.get("plan_type")) or "Annual"
+
+    first_due = _parse_date(data.get("due_date"))
+    if not first_due:
+        raise FeeScheduleError("A valid first due date (YYYY-MM-DD) is required")
+
+    raw_items = data.get("installments")
+    if raw_items is not None and not isinstance(raw_items, list):
+        raise FeeScheduleError("Installments must be a list")
+    if plan_type == "Annual" and raw_items and len(raw_items) > 1:
+        raise FeeScheduleError("An annual fee is a single payment. Choose Installments for several.")
+
+    total = _parse_amount(data.get("amount"))
+    if total is None and raw_items:
+        # Custom installments with no stated total: the total is their sum.
+        total = float(_sum_items(raw_items))
+    if total is None or total <= 0:
+        raise FeeScheduleError("A valid amount is required")
+
+    # With custom installments, build_schedule checks they add up to the total.
+    schedule = build_schedule(
+        plan_type,
+        total,
+        first_due,
+        count=data.get("installment_count"),
+        interval_months=data.get("interval_months"),
+        items=raw_items or None,
+    )
+
+    batch_id = _optional_id(data.get("batch_id"))
+    division_id = _optional_id(data.get("division_id"))
+    section_id = _optional_id(data.get("section_id"))
+    student_id = _optional_id(data.get("student_id"))
+
+    if student_id:
+        # A student plan is personal: class filters do not apply to it.
+        division_id = None
+        section_id = None
+        if not scoped_get(Student, student_id):
+            raise FeeScheduleError("Student not found")
+    batch = scoped_get(Batch, batch_id) if batch_id else None
+    if batch_id and not batch:
+        raise FeeScheduleError("Academic year not found")
+    if division_id and not scoped_get(Division, division_id):
+        raise FeeScheduleError("Class not found")
+    if section_id and not scoped_get(Section, section_id):
+        raise FeeScheduleError("Section not found")
+
+    return {
+        "name": name,
+        "fee_category": fee_category,
+        "plan_type": plan_type,
+        "academic_year": _clean_str(data.get("academic_year")) or (batch.batch_name if batch else None),
+        "description": _clean_str(data.get("description")) or None,
+        "batch_id": batch_id,
+        "division_id": division_id,
+        "section_id": section_id,
+        "student_id": student_id,
+        "schedule": schedule,
+        "total": schedule_total(schedule),
+    }
+
+
+def _sum_items(raw_items):
+    total = Decimal("0")
+    for index, item in enumerate(raw_items, start=1):
+        if not isinstance(item, dict):
+            raise FeeScheduleError(f"Installment {index} is invalid")
+        amount = to_money(item.get("amount"))
+        total += amount
+    if total <= 0:
+        raise FeeScheduleError("Installment amounts must be greater than 0")
+    return total
+
+
+def _scope_summary(structure):
+    if structure.student_id:
+        student = db.session.get(Student, structure.student_id)
+        label = (
+            f"Student {student.student_id} - {student.first_name} {student.last_name}"
+            if student else "Student (removed)"
+        )
+        return "student", label
+    if structure.section_id or structure.division_id:
+        division = db.session.get(Division, structure.division_id) if structure.division_id else None
+        section = db.session.get(Section, structure.section_id) if structure.section_id else None
+        parts = [p for p in [division.division_name if division else None,
+                             section.section_name if section else None] if p]
+        return ("section" if structure.section_id else "class"), " - ".join(parts)
+    return "school", "Whole school"
+
+
+def _serialize_structure_item(item):
+    return {
+        "id": item.id,
+        "sequence_no": item.sequence_no,
+        "title": item.title,
+        "amount": float(item.amount or 0),
+        "due_date": item.due_date.isoformat() if item.due_date else None,
+    }
+
+
+def _applied_student_count(structure):
+    return (
+        db.session.query(func.count(func.distinct(FeeInstallment.student_id)))
+        .filter(FeeInstallment.source_structure_id == structure.id)
+        .scalar()
+        or 0
+    )
+
+
+def serialize_fee_structure(structure, target_count=None):
+    scope_type, scope_label = _scope_summary(structure)
+    batch = db.session.get(Batch, structure.batch_id) if structure.batch_id else None
+    items = list(structure.items)
+    applied = _applied_student_count(structure)
+
+    row = {
+        "id": structure.id,
+        "name": structure.name,
+        "fee_category": structure.fee_category,
+        "academic_year": structure.academic_year,
+        "amount": float(structure.amount or 0),
+        "due_date": structure.due_date.isoformat() if structure.due_date else None,
+        "plan_type": structure.plan_type or "Annual",
+        "batch_id": structure.batch_id,
+        "batch_name": batch.batch_name if batch else None,
+        "division_id": structure.division_id,
+        "section_id": structure.section_id,
+        "student_id": structure.student_id,
+        "scope_type": scope_type,
+        "scope_label": scope_label,
+        "description": structure.description,
+        "is_active": structure.is_active,
+        "installment_count": len(items),
+        "items": [_serialize_structure_item(i) for i in items],
+        "applied_count": applied,
+        "is_applied": applied > 0,
+        "created_at": structure.created_at.isoformat() if structure.created_at else None,
+    }
+    if target_count is not None:
+        row["target_count"] = target_count
+    return row
+
+
+def _current_interval_months(items):
+    # Gap in whole months between the first two items, or None if there is no gap to read.
+    ordered = sorted(items, key=lambda i: i.sequence_no)
+    if len(ordered) < 2:
+        return None
+    first, second = ordered[0].due_date, ordered[1].due_date
+    months = (second.year - first.year) * 12 + (second.month - first.month)
+    return months if months >= 1 else None
+
+
+def _structure_is_locked(structure):
+    # Once any student has been billed, the money and the scope are frozen. Editing
+    # them would silently disagree with invoices already issued.
+    return _applied_student_count(structure) > 0
+
+
+def _replace_items(structure, schedule):
+    structure.items.clear()
+    db.session.flush()
+    for row in schedule:
+        structure.items.append(
+            FeeStructureItem(
+                school_id=current_school_id(),
+                sequence_no=row["sequence_no"],
+                title=row["title"][:120],
+                amount=row["amount"],
+                due_date=row["due_date"],
+            )
+        )
+
+
 class FeeStructureListAPI(MethodView):
     """GET/POST /api/accounts/fee-structures"""
 
@@ -2086,26 +2554,39 @@ class FeeStructureListAPI(MethodView):
         if access_error:
             return access_error
 
-        academic_year = _clean_str(request.args.get("academic_year"))
-        batch_id = request.args.get("batch_id")
-        active_only = str(request.args.get("active_only") or "").lower() == "true"
-
         query = FeeStructure.query.filter(FeeStructure.school_id == current_school_id())
 
+        try:
+            batch_id = _optional_id(request.args.get("batch_id"))
+            division_id = _optional_id(request.args.get("division_id"))
+            section_id = _optional_id(request.args.get("section_id"))
+            student_id = _optional_id(request.args.get("student_id"))
+        except FeeScheduleError as exc:
+            return jsonify({"success": False, "error": str(exc)}), 400
+
+        academic_year = _clean_str(request.args.get("academic_year"))
+        plan_type = _clean_str(request.args.get("plan_type"))
         if academic_year:
             query = query.filter(FeeStructure.academic_year == academic_year)
         if batch_id:
-            query = query.filter(FeeStructure.batch_id == int(batch_id))
-        if active_only:
+            query = query.filter(FeeStructure.batch_id == batch_id)
+        if division_id:
+            query = query.filter(FeeStructure.division_id == division_id)
+        if section_id:
+            query = query.filter(FeeStructure.section_id == section_id)
+        if student_id:
+            query = query.filter(FeeStructure.student_id == student_id)
+        if plan_type in PLAN_TYPES_DB:
+            query = query.filter(FeeStructure.plan_type == plan_type)
+        if str(request.args.get("active_only") or "").lower() == "true":
             query = query.filter(FeeStructure.is_active.is_(True))
 
-        structures = query.order_by(FeeStructure.created_at.desc()).all()
+        structures = query.order_by(FeeStructure.created_at.desc(), FeeStructure.id.desc()).all()
 
-        rows = []
-        for structure in structures:
-            target_count = len(_students_in_batch(structure.batch_id))
-            rows.append(serialize_fee_structure(structure, target_count=target_count))
-
+        rows = [
+            serialize_fee_structure(s, target_count=len(_structure_students(s)))
+            for s in structures
+        ]
         return jsonify({"success": True, "fee_structures": rows}), 200
 
     @login_required
@@ -2116,42 +2597,33 @@ class FeeStructureListAPI(MethodView):
 
         try:
             data = request.get_json(silent=True) or {}
+            fields = _parse_structure_payload(data)
+        except FeeScheduleError as exc:
+            return jsonify({"success": False, "error": str(exc)}), 400
 
-            name = _clean_str(data.get("name"))
-            amount = _parse_amount(data.get("amount"))
-            due_date = _parse_date(data.get("due_date"))
-
-            if not name:
-                return jsonify({"success": False, "error": "Name is required"}), 400
-            if amount is None or amount <= 0:
-                return jsonify({"success": False, "error": "A valid amount is required"}), 400
-            if not due_date:
-                return jsonify({"success": False, "error": "A valid due_date (YYYY-MM-DD) is required"}), 400
-
-            batch_id = data.get("batch_id")
-            if batch_id:
-                if not scoped_get(Batch, int(batch_id)):
-                    return jsonify({"success": False, "error": "Batch not found"}), 404
-
+        try:
+            schedule = fields.pop("schedule")
+            fields.pop("total")
             structure = FeeStructure(
                 school_id=current_school_id(),
-                name=name,
-                fee_category=_clean_str(data.get("fee_category")) or "Tuition",
-                academic_year=_clean_str(data.get("academic_year")) or None,
-                amount=amount,
-                due_date=due_date,
-                batch_id=int(batch_id) if batch_id else None,
-                description=_clean_str(data.get("description")) or None,
+                amount=sum((r["amount"] for r in schedule), Decimal("0")),
+                due_date=schedule[0]["due_date"],
                 created_by=getattr(current_user, "id", None),
+                **fields,
             )
-
             db.session.add(structure)
+            db.session.flush()
+            _replace_items(structure, schedule)
             db.session.commit()
 
             _log_accounts_activity(
                 current_user,
                 action="fee_structure_created",
-                description=f"Created fee structure template '{name}' (₹{amount})",
+                description=(
+                    f"Created {structure.plan_type} fee structure '{structure.name}' "
+                    f"(₹{structure.amount}, {len(schedule)} installment(s), "
+                    f"{_scope_summary(structure)[1]})"
+                ),
             )
 
             return (
@@ -2160,17 +2632,67 @@ class FeeStructureListAPI(MethodView):
                         "success": True,
                         "message": "Fee structure created",
                         "fee_structure": serialize_fee_structure(
-                            structure, target_count=len(_students_in_batch(structure.batch_id))
+                            structure, target_count=len(_structure_students(structure))
                         ),
                     }
                 ),
                 201,
             )
 
-        except SQLAlchemyError as e:
+        except SQLAlchemyError:
             logger.exception("DB error creating fee structure")
             db.session.rollback()
             return jsonify({"success": False, "error": "Database error"}), 500
+
+
+class FeeStructurePreviewAPI(MethodView):
+    """POST /api/accounts/fee-structures/preview
+
+    Returns the exact installments and the number of students a payload would bill,
+    without saving anything. The form shows this before the admin saves or applies.
+    """
+
+    @login_required
+    def post(self):
+        _, access_error = authorize_accounts_admin("read")
+        if access_error:
+            return access_error
+
+        try:
+            data = request.get_json(silent=True) or {}
+            fields = _parse_structure_payload(data)
+        except FeeScheduleError as exc:
+            return jsonify({"success": False, "error": str(exc)}), 400
+
+        students = _students_for_scope(
+            batch_id=fields["batch_id"],
+            division_id=fields["division_id"],
+            section_id=fields["section_id"],
+            student_id=fields["student_id"],
+        )
+
+        return (
+            jsonify(
+                {
+                    "success": True,
+                    "total": float(fields["total"]),
+                    "schedule": [
+                        {
+                            "sequence_no": r["sequence_no"],
+                            "title": r["title"],
+                            "amount": float(r["amount"]),
+                            "due_date": r["due_date"].isoformat(),
+                        }
+                        for r in fields["schedule"]
+                    ],
+                    "target_count": len(students),
+                    "sample_students": [
+                        f"{s.first_name} {s.last_name}".strip() for s in students[:5]
+                    ],
+                }
+            ),
+            200,
+        )
 
 
 class FeeStructureDetailAPI(MethodView):
@@ -2182,27 +2704,70 @@ class FeeStructureDetailAPI(MethodView):
         if access_error:
             return access_error
 
+        structure = scoped_get(FeeStructure, structure_id)
+        if not structure:
+            return jsonify({"success": False, "error": "Fee structure not found"}), 404
+
+        data = request.get_json(silent=True) or {}
+        money_or_scope_keys = {
+            "amount", "due_date", "plan_type", "installments", "installment_count",
+            "interval_months", "batch_id", "division_id", "section_id", "student_id",
+        }
+        wants_money_or_scope = any(k in data for k in money_or_scope_keys)
+
+        if wants_money_or_scope and _structure_is_locked(structure):
+            return (
+                jsonify(
+                    {
+                        "success": False,
+                        "error": (
+                            "This structure has already been applied to students, so its amount, "
+                            "schedule and scope are locked. Deactivate it and create a new one."
+                        ),
+                    }
+                ),
+                409,
+            )
+
         try:
-            structure = scoped_get(FeeStructure, structure_id)
-            if not structure:
-                return jsonify({"success": False, "error": "Fee structure not found"}), 404
+            if wants_money_or_scope:
+                merged = {
+                    "name": structure.name,
+                    "fee_category": structure.fee_category,
+                    "plan_type": structure.plan_type or "Annual",
+                    "academic_year": structure.academic_year,
+                    "description": structure.description,
+                    "amount": float(structure.amount),
+                    "due_date": structure.due_date.isoformat(),
+                    "batch_id": structure.batch_id,
+                    "division_id": structure.division_id,
+                    "section_id": structure.section_id,
+                    "student_id": structure.student_id,
+                }
+                current_items = list(structure.items)
+                if "installments" not in data:
+                    merged["installments"] = None
+                    if (structure.plan_type or "Annual") != "Annual":
+                        merged["installment_count"] = len(current_items) or None
+                        merged["interval_months"] = _current_interval_months(current_items)
+                merged.update({k: v for k, v in data.items() if k in merged or k in money_or_scope_keys})
+                fields = _parse_structure_payload(merged)
+                schedule = fields.pop("schedule")
+                fields.pop("total")
+                for key, value in fields.items():
+                    setattr(structure, key, value)
+                structure.amount = sum((r["amount"] for r in schedule), Decimal("0"))
+                structure.due_date = schedule[0]["due_date"]
+                _replace_items(structure, schedule)
 
-            data = request.get_json(silent=True) or {}
-
-            if "name" in data:
-                structure.name = _clean_str(data.get("name")) or structure.name
             if "fee_category" in data:
-                structure.fee_category = _clean_str(data.get("fee_category")) or structure.fee_category
+                category = _clean_str(data.get("fee_category"))
+                if category in FEE_CATEGORIES:
+                    structure.fee_category = category
             if "academic_year" in data:
                 structure.academic_year = _clean_str(data.get("academic_year")) or None
-            if "amount" in data:
-                amount = _parse_amount(data.get("amount"))
-                if amount is not None:
-                    structure.amount = amount
-            if "due_date" in data:
-                due_date = _parse_date(data.get("due_date"))
-                if due_date:
-                    structure.due_date = due_date
+            if "name" in data:
+                structure.name = _clean_str(data.get("name")) or structure.name
             if "description" in data:
                 structure.description = _clean_str(data.get("description")) or None
             if "is_active" in data:
@@ -2213,7 +2778,7 @@ class FeeStructureDetailAPI(MethodView):
             _log_accounts_activity(
                 current_user,
                 action="fee_structure_updated",
-                description=f"Updated fee structure template '{structure.name}' (#{structure.id})",
+                description=f"Updated fee structure '{structure.name}' (#{structure.id})",
             )
 
             return (
@@ -2222,14 +2787,17 @@ class FeeStructureDetailAPI(MethodView):
                         "success": True,
                         "message": "Fee structure updated",
                         "fee_structure": serialize_fee_structure(
-                            structure, target_count=len(_students_in_batch(structure.batch_id))
+                            structure, target_count=len(_structure_students(structure))
                         ),
                     }
                 ),
                 200,
             )
 
-        except SQLAlchemyError as e:
+        except FeeScheduleError as exc:
+            db.session.rollback()
+            return jsonify({"success": False, "error": str(exc)}), 400
+        except SQLAlchemyError:
             logger.exception("DB error updating fee structure")
             db.session.rollback()
             return jsonify({"success": False, "error": "Database error"}), 500
@@ -2245,7 +2813,7 @@ class FeeStructureDetailAPI(MethodView):
             if not structure:
                 return jsonify({"success": False, "error": "Fee structure not found"}), 404
 
-            if structure.installments.count() > 0:
+            if _structure_is_locked(structure):
                 return (
                     jsonify(
                         {
@@ -2263,19 +2831,25 @@ class FeeStructureDetailAPI(MethodView):
             _log_accounts_activity(
                 current_user,
                 action="fee_structure_deleted",
-                description=f"Deleted unused fee structure template '{name}'",
+                description=f"Deleted unused fee structure '{name}'",
             )
 
             return jsonify({"success": True, "message": "Fee structure deleted"}), 200
 
-        except SQLAlchemyError as e:
+        except SQLAlchemyError:
             logger.exception("DB error deleting fee structure")
             db.session.rollback()
             return jsonify({"success": False, "error": "Database error"}), 500
 
 
 class FeeStructureApplyAPI(MethodView):
-    # POST /api/accounts/fee-structures/<structure_id>/apply
+    """POST /api/accounts/fee-structures/<structure_id>/apply
+
+    Bills every in-scope active student once. Each dated item becomes its own
+    installment, so partial payments reduce the right installment and pending
+    fees show the next due one. Students already billed by this structure are
+    skipped, so applying twice never double-bills.
+    """
 
     @login_required
     def post(self, structure_id):
@@ -2291,46 +2865,77 @@ class FeeStructureApplyAPI(MethodView):
             if not structure.is_active:
                 return jsonify({"success": False, "error": "This fee structure is inactive"}), 400
 
-            students = _students_in_batch(structure.batch_id)
+            students = _structure_students(structure)
+            items = list(structure.items)
 
             already_billed_ids = {
                 row[0]
                 for row in db.session.query(FeeInstallment.student_id)
-                .filter(FeeInstallment.source_structure_id == structure.id)
+                .filter(
+                    FeeInstallment.school_id == current_school_id(),
+                    FeeInstallment.source_structure_id == structure.id,
+                )
+                .distinct()
                 .all()
             }
 
-            created = 0
-            newly_billed_students = []
+            created_rows = 0
+            billed_students = []
             for student in students:
                 if student.id in already_billed_ids:
                     continue
 
-                installment = FeeInstallment(
-                    school_id=current_school_id(),
-                    student_id=student.id,
-                    source_structure_id=structure.id,
-                    title=structure.name,
-                    fee_category=structure.fee_category,
-                    academic_year=structure.academic_year,
-                    amount=structure.amount,
-                    due_date=structure.due_date,
-                    created_by=getattr(current_user, "id", None),
-                )
-                installment.refresh_status()
-                db.session.add(installment)
-                newly_billed_students.append(student)
-                created += 1
+                if items:
+                    for item in items:
+                        installment = FeeInstallment(
+                            school_id=current_school_id(),
+                            student_id=student.id,
+                            source_structure_id=structure.id,
+                            structure_item_id=item.id,
+                            sequence_no=item.sequence_no,
+                            title=f"{structure.name} - {item.title}"[:120],
+                            fee_category=structure.fee_category,
+                            academic_year=structure.academic_year,
+                            amount=item.amount,
+                            due_date=item.due_date,
+                            created_by=getattr(current_user, "id", None),
+                        )
+                        installment.refresh_status()
+                        db.session.add(installment)
+                        created_rows += 1
+                else:
+                    # Structures created before schedules existed bill one lump sum.
+                    installment = FeeInstallment(
+                        school_id=current_school_id(),
+                        student_id=student.id,
+                        source_structure_id=structure.id,
+                        title=structure.name,
+                        fee_category=structure.fee_category,
+                        academic_year=structure.academic_year,
+                        amount=structure.amount,
+                        due_date=structure.due_date,
+                        created_by=getattr(current_user, "id", None),
+                    )
+                    installment.refresh_status()
+                    db.session.add(installment)
+                    created_rows += 1
+
+                billed_students.append(student)
 
             db.session.commit()
 
-            for student in newly_billed_students:
+            total_value = sum((Decimal(str(i.amount)) for i in items), Decimal("0")) if items else Decimal(str(structure.amount))
+            total_text = f"₹{total_value:,.2f}"
+            first_due = (items[0].due_date if items else structure.due_date).strftime("%d %b %Y")
+            for student in billed_students:
                 _notify_student(
                     student,
                     title="New Fee Due",
                     message=(
                         f"A new fee has been added to your account: {structure.name} - "
-                        f"₹{structure.amount} due by {structure.due_date.strftime('%d %b %Y')}."
+                        f"{total_text}"
+                        + (f" in {len(items)} installment(s)" if items else "")
+                        + f". First due by {first_due}."
                     ),
                     notif_type="fee_due",
                 )
@@ -2338,26 +2943,140 @@ class FeeStructureApplyAPI(MethodView):
             _log_accounts_activity(
                 current_user,
                 action="fee_structure_applied",
-                description=f"Applied fee structure '{structure.name}' to {created} student(s)",
+                description=(
+                    f"Applied fee structure '{structure.name}' to {len(billed_students)} student(s) "
+                    f"({created_rows} installment(s))"
+                ),
+            )
+
+            skipped = len(students) - len(billed_students)
+            message = (
+                f"Applied to {len(billed_students)} student(s)"
+                if billed_students
+                else ("No active students match this scope" if not students else "Nothing new to apply")
             )
 
             return (
                 jsonify(
                     {
                         "success": True,
-                        "message": f"Applied to {created} student(s)",
-                        "created_count": created,
-                        "skipped_count": len(students) - created,
+                        "message": message,
+                        "created_count": len(billed_students),
+                        "installment_count": created_rows,
+                        "skipped_count": skipped,
                         "target_count": len(students),
                     }
                 ),
                 200,
             )
 
-        except SQLAlchemyError as e:
+        except SQLAlchemyError:
             logger.exception("DB error applying fee structure")
             db.session.rollback()
             return jsonify({"success": False, "error": "Database error"}), 500
+
+
+class FeeTargetsAPI(MethodView):
+    """GET /api/accounts/fee-targets
+
+    Lookups the fee structure form needs: academic years, classes (divisions),
+    sections, and class + section pairs, so the admin can choose a real scope.
+    """
+
+    @login_required
+    def get(self):
+        _, access_error = authorize_accounts_admin("read")
+        if access_error:
+            return access_error
+
+        batches = Batch.query.order_by(Batch.is_current.desc(), Batch.batch_name.desc()).all()
+        divisions = Division.query.order_by(Division.division_name).all()
+        sections = Section.query.order_by(Section.section_name).all()
+        classes = AcademicClass.query.all()
+
+        def label(academic):
+            division = db.session.get(Division, academic.division_id)
+            section = db.session.get(Section, academic.section_id)
+            return _clean_str(
+                f"{division.division_name if division else ''}"
+                f"{' - ' if division and section else ''}"
+                f"{section.section_name if section else ''}"
+            )
+
+        return (
+            jsonify(
+                {
+                    "success": True,
+                    "batches": [
+                        {"id": b.id, "batch_name": b.batch_name, "is_current": bool(b.is_current)}
+                        for b in batches
+                    ],
+                    "divisions": [
+                        {"id": d.id, "name": d.division_name} for d in divisions
+                    ],
+                    "sections": [
+                        {"id": s.id, "name": s.section_name} for s in sections
+                    ],
+                    "classes": [
+                        {
+                            "id": c.id,
+                            "batch_id": c.batch_id,
+                            "division_id": c.division_id,
+                            "section_id": c.section_id,
+                            "label": label(c),
+                        }
+                        for c in classes
+                    ],
+                }
+            ),
+            200,
+        )
+
+
+class FeeTargetStudentsAPI(MethodView):
+    """GET /api/accounts/fee-targets/students?q=&batch_id=&division_id=&section_id=
+
+    Student search for a student-level fee structure. Returns at most 25 rows.
+    """
+
+    @login_required
+    def get(self):
+        _, access_error = authorize_accounts_admin("read")
+        if access_error:
+            return access_error
+
+        try:
+            batch_id = _optional_id(request.args.get("batch_id"))
+            division_id = _optional_id(request.args.get("division_id"))
+            section_id = _optional_id(request.args.get("section_id"))
+        except FeeScheduleError as exc:
+            return jsonify({"success": False, "error": str(exc)}), 400
+
+        search = _clean_str(request.args.get("q"))
+        students = _students_for_scope(
+            batch_id=batch_id, division_id=division_id, section_id=section_id
+        )
+        if search:
+            needle = search.lower()
+            students = [
+                s for s in students
+                if needle in f"{s.first_name} {s.last_name} {s.student_id} {s.mobile or ''}".lower()
+            ]
+
+        rows = []
+        for student in students[:25]:
+            details = _student_class_details(student.id)
+            rows.append(
+                {
+                    "id": student.id,
+                    "student_id": student.student_id,
+                    "name": _clean_str(f"{student.first_name} {student.last_name}"),
+                    "class_name": details["class_name"],
+                    "batch_name": details["batch_name"],
+                }
+            )
+        return jsonify({"success": True, "students": rows}), 200
+
 
 
 # PENDING FEES (school-wide view across every student)
@@ -2442,6 +3161,7 @@ class PendingFeesListAPI(MethodView):
                             "count": len(rows),
                             "overdue_count": overdue_count,
                             "total_pending_amount": round(total_pending_amount, 2),
+                            "school_total_pending": fee_totals()["outstanding"],
                         },
                     }
                 ),
@@ -2586,12 +3306,11 @@ class FeeReportsAPI(MethodView):
                 relevant_payments = all_payments
 
             # ---------------- SUMMARY ----------------
-            total_billed = sum(i.net_payable() for i in installments)
-            total_collected = sum(float(p.amount or 0) for p in relevant_payments)
-            total_outstanding = round(max(total_billed - total_collected, 0), 2)
-            collection_rate = (
-                round((total_collected / total_billed) * 100, 1) if total_billed > 0 else 0.0
-            )
+            totals = fee_totals(academic_year)
+            total_billed = totals["billed"]
+            total_collected = totals["collected"]
+            total_outstanding = totals["outstanding"]
+            collection_rate = totals["collection_rate"]
 
             # ---------------- MONTHLY TREND (last 12 months) ----------------
             today = date.today()
@@ -3475,7 +4194,10 @@ class FinancialOverviewAPI(MethodView):
                         0,
                     )
                 )
-                .filter(FeeInstallment.status.in_(["Pending", "Partial", "Overdue"]))
+                .filter(
+                    FeeInstallment.school_id == current_school_id(),
+                    FeeInstallment.status.in_(["Pending", "Partial", "Overdue"]),
+                )
                 .scalar()
             )
 
@@ -3763,18 +4485,18 @@ class AccountsActivityLogsAPI(MethodView):
 
             since = datetime.utcnow() - timedelta(days=days)
 
+            # Every signed-in user's changes on every dashboard (see utils/activity_audit.py).
             query = (
                 db.session.query(ActivityLog, Admin)
-                .join(Admin, Admin.id == ActivityLog.user_id)
-                .filter(
-                    ActivityLog.role == "admin",
-                    Admin.admin_type == "Accounts Admin",
-                    ActivityLog.created_at >= since,
+                .outerjoin(
+                    Admin,
+                    (Admin.id == ActivityLog.user_id) & (ActivityLog.role == "admin"),
                 )
+                .filter(ActivityLog.created_at >= since)
             )
 
             if admin_id:
-                query = query.filter(Admin.id == int(admin_id))
+                query = query.filter(ActivityLog.user_id == int(admin_id))
             if action_filter:
                 query = query.filter(ActivityLog.action == action_filter)
             if search:
@@ -3802,11 +4524,12 @@ class AccountsActivityLogsAPI(MethodView):
                         "description": log.description,
                         "is_alert": is_alert,
                         "created_at": log.created_at.isoformat() if log.created_at else None,
-                        "admin_id": admin_row.id,
+                        "admin_id": admin_row.id if admin_row else log.user_id,
                         "admin_name": _clean_str(
                             f"{admin_row.first_name} {admin_row.last_name}"
-                        ),
-                        "admin_code": admin_row.admin_id,
+                        ) if admin_row else (log.description or "").split(" (")[0],
+                        "admin_code": admin_row.admin_id if admin_row else None,
+                        "role": log.role,
                     }
                 )
 

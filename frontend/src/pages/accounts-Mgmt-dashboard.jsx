@@ -4,6 +4,10 @@ import { useSectionInUrl } from "../controllers/useSectionInUrl";
 import { useDashboardAccess } from "../controllers/Auth/useDashboardAccess";
 import DashboardSwitcher from "../components/DashboardSwitcher";
 import { useState, useEffect, useRef } from "react";
+import { StaffProfileDrawer, StudentProfileDrawer } from "../components/accounts/PersonProfileDrawers";
+import FeeReportsPanel from "../components/accounts/FeeReportsPanel";
+import { formatPaidAt, formatWhen } from "../lib/formatWhen";
+import FeeStructureGuide from "../components/accounts/FeeStructureGuide";
 import {
   APP_YEAR,
   BASE_URL,
@@ -22,7 +26,13 @@ import {
 import { useStudentFeeDetails } from "../controllers/Accounts/useStudentFeeDetails";
 import { useStaffSalaryDetails } from "../controllers/Accounts/useStaffSalaryDetails";
 import { useFeeCollection } from "../controllers/Accounts/useFeeCollection";
-import { useFeeStructures } from "../controllers/Accounts/useFeeStructures";
+import {
+  useFeeStructures,
+  formatMoney,
+  FEE_CATEGORIES,
+  PLAN_TYPES as FEE_PLAN_TYPES,
+  SCOPES,
+} from "../controllers/Accounts/useFeeStructures";
 import { usePendingFees } from "../controllers/Accounts/usePendingFees";
 import { useFeeReports } from "../controllers/Accounts/useFeeReports";
 import { useExpenses } from "../controllers/Accounts/useExpenses";
@@ -42,6 +52,7 @@ import { useAccountsActivityLogs } from "../controllers/Accounts/useAccountsActi
 import GlobalSearch from "../components/GlobalSearch";
 import { SchoolName, SchoolLogo } from "../components/SchoolBrand";
 import { schoolDisplayName } from "../lib/schoolProfile";
+import { printPaymentReceipt } from "../lib/printReceipt";
 
 const SEARCH_SECTIONS = [{ key: "bank-accounts", label: "Bank accounts" }, { key: "dashboard", label: "Dashboard" }, { key: "expense-categories", label: "Expense categories" }, { key: "expense-list", label: "Expense list" }, { key: "fee-collection", label: "Fee collection" }, { key: "fee-reports", label: "Fee reports" }, { key: "fee-structure", label: "Fee structure" }, { key: "financial-reports", label: "Financial reports" }, { key: "income", label: "Income" }, { key: "logs", label: "Logs" }, { key: "notifications", label: "Notifications" }, { key: "payslips", label: "Payslips" }, { key: "pending-fees", label: "Pending fees" }, { key: "profile", label: "Profile" }, { key: "profit-loss", label: "Profit loss" }, { key: "salary-management", label: "Salary management" }, { key: "settings", label: "Settings" }, { key: "staff", label: "Staff" }, { key: "students", label: "Students" }, { key: "transactions", label: "Transactions" }];
 
@@ -165,6 +176,7 @@ function AdminDashboard() {
     updatePaymentForm,
     togglePayment,
     submitPayment,
+    submitTotalPayment,
   } = useStudentFeeDetails({ fetchWithAuth, showToast });
 
   // ================= STAFF SALARY DETAILS MODAL HOOK =================
@@ -210,18 +222,42 @@ function AdminDashboard() {
   const {
     structures: feeStructures,
     batches: feeStructureBatches,
+    targets: feeStructureTargets,
     loading: feeStructuresLoading,
     saving: feeStructureSaving,
     applyingId: feeStructureApplyingId,
-    createStructure,
+    busyId: feeStructureBusyId,
     deleteStructure,
     applyStructure,
+    toggleStructureActive,
     showStructureForm,
-    setShowStructureForm,
+    editingStructure,
+    openNewForm,
+    closeForm: closeStructureForm,
+    startEdit: startEditStructure,
     structureForm,
     updateStructureForm,
+    useCustomSplit: useFeeCustomSplit,
+    setUseCustomSplit: setUseFeeCustomSplit,
+    customRows: feeCustomRows,
+    updateCustomRow: updateFeeCustomRow,
+    addCustomRow: addFeeCustomRow,
+    removeCustomRow: removeFeeCustomRow,
+    customTotal: feeCustomTotal,
+    sectionOptions: feeStructureSectionOptions,
+    preview: feeStructurePreview,
+    studentQuery: feeStructureStudentQuery,
+    setStudentQuery: setFeeStructureStudentQuery,
+    studentResults: feeStructureStudentResults,
+    pickStudent: pickFeeStructureStudent,
     submitStructure,
   } = useFeeStructures({ fetchWithAuth, showToast });
+
+  const feeStructureDivisions = feeStructureTargets.divisions;
+  const [showFeeGuide, setShowFeeGuide] = useState(false);
+  const [profileTarget, setProfileTarget] = useState(null); // { kind: 'staff' | 'student', ... }
+  const structureLocked = Boolean(editingStructure?.is_applied);
+  const feePlanHasCount = FEE_PLAN_TYPES.find((p) => p.value === structureForm.plan_type)?.hasCount ?? false;
 
   // ================= PENDING FEES SECTION HOOK =================
   const {
@@ -458,7 +494,7 @@ function AdminDashboard() {
   }, [setSidebarOpen]);
 
   return (
-    <div className="flex">
+    <div className="field-theme flex">
       {/* MOBILE OVERLAY */}
       {sidebarOpen && (
         <div
@@ -505,7 +541,6 @@ function AdminDashboard() {
         {/* NAV */}
         {/* ========================= ACCOUNTS ADMIN SIDEBAR NAV ========================= */}
         <nav className="h-full overflow-y-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden scroll-smooth px-4 py-4 space-y-2 text-sm">
-          <DashboardSwitcher expanded={sidebarExpanded} />
           {[
             // MAIN
             {
@@ -632,6 +667,9 @@ function AdminDashboard() {
           ))}
 
         </nav>
+        <div className="shrink-0 border-t border-gray-100 px-2 py-3 dark:border-slate-700">
+          <DashboardSwitcher expanded={sidebarExpanded} />
+        </div>
 
         {/* FOOTER */}
         <div
@@ -967,6 +1005,39 @@ function AdminDashboard() {
           )}
         </div>
         {/* ===================== DASHBOARD SECTION START =========================== */}
+        {profileTarget?.kind === "staff" && (
+          <StaffProfileDrawer
+            fetchWithAuth={fetchWithAuth}
+            showToast={showToast}
+            recordType={profileTarget.record_type}
+            recordId={profileTarget.id}
+            canWrite={canWriteAccounts}
+            onClose={() => setProfileTarget(null)}
+            onOpenSalary={(rt, id) => {
+              setProfileTarget(null);
+              loadStaffSalaryDetails(rt, id);
+            }}
+            onChanged={reloadStaff}
+          />
+        )}
+        {profileTarget?.kind === "student" && (
+          <StudentProfileDrawer
+            fetchWithAuth={fetchWithAuth}
+            showToast={showToast}
+            studentId={profileTarget.id}
+            canWrite={canWriteAccounts}
+            onClose={() => setProfileTarget(null)}
+            onRecordPayment={(id) => {
+              setProfileTarget(null);
+              loadStudentFeeDetails(id);
+            }}
+            onOpenFees={(id) => {
+              setProfileTarget(null);
+              loadStudentFeeDetails(id);
+            }}
+          />
+        )}
+
         {activeSection === "dashboard" && (
           <section className="space-y-6">
             <div className="rounded-3xl bg-gradient-to-r from-purple-600 via-indigo-600 to-blue-600 p-6 text-white shadow-xl">
@@ -1009,8 +1080,8 @@ function AdminDashboard() {
                   icon: "bi-cash-coin",
                 },
                 {
-                  label: "Pending Fees",
-                  value: `₹${pendingFeesSummary.total_pending_amount}`,
+                  label: "Pending Fees (whole school)",
+                  value: `₹${collectionSummary.total_outstanding}`,
                   icon: "bi-exclamation-circle",
                 },
                 {
@@ -1220,19 +1291,23 @@ function AdminDashboard() {
                     {students.map((student) => (
                       <div
                         key={student.id}
-                        className="border dark:border-slate-700 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4"
+                        className="group flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md dark:border-slate-700 dark:bg-slate-800 lg:flex-row lg:items-center lg:justify-between"
                       >
-                        <div className="space-y-1">
+                        <div className="flex min-w-0 items-center gap-4">
+                          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-fuchsia-500 text-sm font-bold text-white shadow-sm">
+                            {studentDisplayName(student).split(" ").filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "?"}
+                          </span>
+                          <div className="min-w-0 space-y-1">
                           <h4
                             role="button"
                             tabIndex={0}
-                            onClick={() => loadStudentFeeDetails(student.id)}
+                            onClick={() => setProfileTarget({ kind: "student", id: student.id })}
                             onKeyDown={(e) =>
                               e.key === "Enter" &&
-                              loadStudentFeeDetails(student.id)
+                              setProfileTarget({ kind: "student", id: student.id })
                             }
                             className="font-semibold text-gray-800 dark:text-white cursor-pointer hover:text-indigo-600 dark:hover:text-indigo-400 hover:underline underline-offset-2"
-                            title="View fee details"
+                            title="Open profile"
                           >
                             {studentDisplayName(student)}
                           </h4>
@@ -1253,6 +1328,7 @@ function AdminDashboard() {
                               ? ` • Roll #${student.roll_number}`
                               : ""}
                           </p>
+                          </div>
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2">
@@ -1265,6 +1341,13 @@ function AdminDashboard() {
                           >
                             {student.status || "Active"}
                           </span>
+                          <button
+                            type="button"
+                            onClick={() => loadStudentFeeDetails(student.id)}
+                            className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-indigo-600 transition hover:bg-indigo-50 dark:border-slate-600 dark:text-indigo-300 dark:hover:bg-slate-700"
+                          >
+                            Fees
+                          </button>
                         </div>
                       </div>
                     ))}
@@ -1474,20 +1557,14 @@ function AdminDashboard() {
                               role="button"
                               tabIndex={0}
                               onClick={() =>
-                                loadStaffSalaryDetails(
-                                  person.record_type,
-                                  person.id,
-                                )
+                                setProfileTarget({ kind: "staff", record_type: person.record_type, id: person.id })
                               }
                               onKeyDown={(e) =>
                                 e.key === "Enter" &&
-                                loadStaffSalaryDetails(
-                                  person.record_type,
-                                  person.id,
-                                )
+                                setProfileTarget({ kind: "staff", record_type: person.record_type, id: person.id })
                               }
                               className="font-semibold text-gray-800 dark:text-white cursor-pointer hover:text-indigo-600 dark:hover:text-indigo-400 hover:underline underline-offset-2"
-                              title="View salary details"
+                              title="Open profile"
                             >
                               {person.name}
                             </h4>
@@ -1534,6 +1611,13 @@ function AdminDashboard() {
                           >
                             {person.status || "Active"}
                           </span>
+                          <button
+                            type="button"
+                            onClick={() => loadStaffSalaryDetails(person.record_type, person.id)}
+                            className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-indigo-600 transition hover:bg-indigo-50 dark:border-slate-600 dark:text-indigo-300 dark:hover:bg-slate-700"
+                          >
+                            Salary
+                          </button>
                         </div>
                       </div>
                     ))}
@@ -1707,7 +1791,7 @@ function AdminDashboard() {
                           </p>
                           <p className="text-gray-500 dark:text-gray-400">
                             {p.receipt_number} • {p.payment_mode} •{" "}
-                            {p.payment_date}
+                            {formatPaidAt(p.paid_at, p.payment_date)}
                           </p>
                         </div>
                         <span className="font-semibold text-green-600">
@@ -1726,6 +1810,7 @@ function AdminDashboard() {
         {/* ===================== FEE STRUCTURE SECTION START ===================*/}
         {activeSection === "fee-structure" && (
           <section className="p-0 space-y-6">
+            <FeeStructureGuide open={showFeeGuide} onClose={() => setShowFeeGuide(false)} />
             {!canViewAccounts ? (
               <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-gray-100 bg-white py-16 text-center shadow-sm dark:border-slate-700 dark:bg-slate-800">
                 <i className="bi bi-lock text-3xl text-gray-400" />
@@ -1739,188 +1824,545 @@ function AdminDashboard() {
                 <div className="bg-gradient-to-r from-purple-600 to-indigo-600 rounded-2xl p-5 text-white shadow-lg">
                   <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                     <div>
-                      <h2 className="text-lg sm:text-xl font-semibold">
-                        Fee Structure
-                      </h2>
+                      <h2 className="text-lg sm:text-xl font-semibold">Fee Structure</h2>
                       <p className="text-xs sm:text-sm opacity-90">
-                        Set up a fee template once, then apply it to bill
-                        an entire batch (or the whole school) in one go.
+                        Set the fee for a whole school, a class, a section or one student,
+                        then split it into annual, midterm, monthly or custom installments.
+                        Apply it once to bill everyone in scope.
                       </p>
                     </div>
 
-                    {canWriteAccounts && (
+                    <button
+                      type="button"
+                      onClick={() => setShowFeeGuide(true)}
+                      className="bg-white/15 text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-white/25 whitespace-nowrap"
+                    >
+                      <i className="bi bi-info-circle mr-1" aria-hidden="true" />How to create
+                    </button>
+
+                    {canWriteAccounts && !showStructureForm && (
                       <button
                         type="button"
-                        onClick={() => setShowStructureForm((v) => !v)}
-                        className="bg-white dark:bg-slate-800 text-indigo-600 px-4 py-2 rounded-lg text-sm font-medium shadow"
+                        onClick={openNewForm}
+                        className="bg-white dark:bg-slate-800 text-indigo-600 px-4 py-2 rounded-lg text-sm font-medium shadow whitespace-nowrap"
                       >
-                        {showStructureForm ? "Cancel" : "+ New Template"}
+                        + New Fee Structure
                       </button>
                     )}
                   </div>
                 </div>
 
                 {showStructureForm && canWriteAccounts && (
-                  <div className="bg-white dark:bg-slate-800 rounded-2xl border border-gray-100 dark:border-slate-700 shadow-sm p-5 grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div className="sm:col-span-3 -mt-1 mb-1 flex items-center gap-2">
-                      <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 text-white">
-                        <i className="bi bi-diagram-3" />
-                      </span>
-                      <h4 className="text-sm font-bold text-gray-800 dark:text-white">
-                        New Fee Structure Template
-                      </h4>
+                  <div className="bg-white dark:bg-slate-800 rounded-2xl border border-gray-100 dark:border-slate-700 shadow-sm p-5 space-y-6">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 text-white">
+                          <i className="bi bi-diagram-3" />
+                        </span>
+                        <h4 className="text-sm font-bold text-gray-800 dark:text-white">
+                          {editingStructure ? `Edit: ${editingStructure.name}` : "New Fee Structure"}
+                        </h4>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={closeStructureForm}
+                        className="text-xs text-gray-500 hover:text-gray-800 dark:text-gray-400"
+                      >
+                        Cancel
+                      </button>
                     </div>
-                    <input
-                      className="input"
-                      placeholder="Template Name (e.g. Class 10 Term 1 Tuition)"
-                      value={structureForm.name}
-                      onChange={(e) =>
-                        updateStructureForm("name", e.target.value)
-                      }
-                    />
-                    <select
-                      className="input"
-                      value={structureForm.fee_category}
-                      onChange={(e) =>
-                        updateStructureForm("fee_category", e.target.value)
-                      }
-                    >
-                      {[
-                        "Tuition", "Admission", "Transport", "Hostel", "Exam",
-                        "Library", "Lab", "Sports", "Miscellaneous",
-                      ].map((c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ))}
-                    </select>
-                    <select
-                      className="input"
-                      value={structureForm.batch_id}
-                      onChange={(e) =>
-                        updateStructureForm("batch_id", e.target.value)
-                      }
-                    >
-                      <option value="">All Students (no batch limit)</option>
-                      {feeStructureBatches.map((b) => (
-                        <option key={b.id} value={b.id}>
-                          {b.batch_name}
-                        </option>
-                      ))}
-                    </select>
-                    <input
-                      className="input"
-                      placeholder="Academic Year (2026-2027)"
-                      value={structureForm.academic_year}
-                      onChange={(e) =>
-                        updateStructureForm("academic_year", e.target.value)
-                      }
-                    />
-                    <input
-                      className="input"
-                      type="number"
-                      placeholder="Amount"
-                      value={structureForm.amount}
-                      onChange={(e) =>
-                        updateStructureForm("amount", e.target.value)
-                      }
-                    />
-                    <input
-                      className="input"
-                      type="date"
-                      value={structureForm.due_date}
-                      onChange={(e) =>
-                        updateStructureForm("due_date", e.target.value)
-                      }
-                    />
-                    <input
-                      className="input sm:col-span-3"
-                      placeholder="Description (optional)"
-                      value={structureForm.description}
-                      onChange={(e) =>
-                        updateStructureForm("description", e.target.value)
-                      }
-                    />
 
-                    <button
-                      type="button"
-                      disabled={feeStructureSaving}
-                      onClick={submitStructure}
-                      className="sm:col-span-3 bg-indigo-600 text-white py-2 rounded-lg text-sm hover:bg-indigo-700 disabled:opacity-50"
-                    >
-                      {feeStructureSaving ? "Saving..." : "Save Template"}
-                    </button>
+                    {editingStructure?.is_applied && (
+                      <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-200">
+                        This structure has already been applied to students, so its amount,
+                        schedule and scope are locked. You can still change its name, category
+                        and notes. To change the money, deactivate it and create a new one.
+                      </div>
+                    )}
+
+                    {/* 1. What it is for */}
+                    <div className="space-y-3">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
+                        1. What is it for
+                      </p>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <input
+                          className="input"
+                          placeholder="Name (e.g. Tuition 2026-27)"
+                          value={structureForm.name}
+                          onChange={(e) => updateStructureForm("name", e.target.value)}
+                        />
+                        <select
+                          className="input"
+                          value={structureForm.fee_category}
+                          onChange={(e) => updateStructureForm("fee_category", e.target.value)}
+                        >
+                          {FEE_CATEGORIES.map((c) => (
+                            <option key={c} value={c}>
+                              {c}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          className="input"
+                          value={structureForm.batch_id}
+                          disabled={structureLocked}
+                          onChange={(e) => updateStructureForm("batch_id", e.target.value)}
+                        >
+                          <option value="">Select academic year</option>
+                          {feeStructureBatches.map((b) => (
+                            <option key={b.id} value={b.id}>
+                              {b.batch_name}
+                              {b.is_current ? " (current)" : ""}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          className="input sm:col-span-3"
+                          placeholder="Notes (optional)"
+                          value={structureForm.description}
+                          onChange={(e) => updateStructureForm("description", e.target.value)}
+                        />
+                      </div>
+                    </div>
+
+                    {/* 2. Who pays */}
+                    <div className="space-y-3">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
+                        2. Who pays
+                      </p>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <select
+                          className="input"
+                          value={structureForm.scope}
+                          disabled={structureLocked}
+                          onChange={(e) => updateStructureForm("scope", e.target.value)}
+                        >
+                          {SCOPES.map((s) => (
+                            <option key={s.value} value={s.value}>
+                              {s.label}
+                            </option>
+                          ))}
+                        </select>
+
+                        {(structureForm.scope === "class" || structureForm.scope === "section") && (
+                          <select
+                            className="input"
+                            value={structureForm.division_id}
+                            disabled={structureLocked}
+                            onChange={(e) => updateStructureForm("division_id", e.target.value)}
+                          >
+                            <option value="">Select class</option>
+                            {feeStructureDivisions.map((d) => (
+                              <option key={d.id} value={d.id}>
+                                {d.name}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+
+                        {structureForm.scope === "section" && (
+                          <select
+                            className="input"
+                            value={structureForm.section_id}
+                            disabled={structureLocked || !structureForm.division_id}
+                            onChange={(e) => updateStructureForm("section_id", e.target.value)}
+                          >
+                            <option value="">
+                              {structureForm.division_id ? "Select section" : "Choose a class first"}
+                            </option>
+                            {feeStructureSectionOptions.map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {s.name}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+
+                        {structureForm.scope === "student" && (
+                          <div className="sm:col-span-3 space-y-2">
+                            {structureForm.student_id ? (
+                              <div className="flex items-center justify-between rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm dark:border-indigo-800 dark:bg-indigo-900/30">
+                                <span className="text-gray-800 dark:text-white">
+                                  {structureForm.student_label}
+                                </span>
+                                {!structureLocked && (
+                                  <button
+                                    type="button"
+                                    className="text-xs text-indigo-600 hover:underline"
+                                    onClick={() => updateStructureForm("student_id", "")}
+                                  >
+                                    Change
+                                  </button>
+                                )}
+                              </div>
+                            ) : (
+                              <>
+                                <input
+                                  className="input"
+                                  placeholder="Search student by name, ID or mobile (2+ letters)"
+                                  value={feeStructureStudentQuery}
+                                  onChange={(e) => setFeeStructureStudentQuery(e.target.value)}
+                                />
+                                {feeStructureStudentResults.length > 0 && (
+                                  <div className="max-h-56 overflow-y-auto rounded-lg border border-gray-200 dark:border-slate-700">
+                                    {feeStructureStudentResults.map((st) => (
+                                      <button
+                                        key={st.id}
+                                        type="button"
+                                        onClick={() => pickFeeStructureStudent(st)}
+                                        className="block w-full text-left px-3 py-2 text-sm hover:bg-indigo-50 dark:hover:bg-slate-700"
+                                      >
+                                        <span className="font-medium text-gray-800 dark:text-white">
+                                          {st.name}
+                                        </span>{" "}
+                                        <span className="text-xs text-gray-500">
+                                          {st.student_id} · {st.class_name}
+                                        </span>
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* 3. How it is paid */}
+                    <div className="space-y-3">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
+                        3. How it is paid
+                      </p>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <select
+                          className="input"
+                          value={structureForm.plan_type}
+                          disabled={structureLocked}
+                          onChange={(e) => updateStructureForm("plan_type", e.target.value)}
+                        >
+                          {FEE_PLAN_TYPES.map((p) => (
+                            <option key={p.value} value={p.value}>
+                              {p.label}
+                            </option>
+                          ))}
+                        </select>
+
+                        <input
+                          className="input"
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          placeholder={useFeeCustomSplit ? "Total (from installments)" : "Total amount per student"}
+                          value={useFeeCustomSplit ? feeCustomTotal : structureForm.amount}
+                          disabled={structureLocked || useFeeCustomSplit}
+                          onChange={(e) => updateStructureForm("amount", e.target.value)}
+                        />
+
+                        <div className="flex flex-col">
+                          <label className="text-[11px] text-gray-500 mb-1">
+                            {structureForm.plan_type === "Annual" ? "Due date" : "First due date"}
+                          </label>
+                          <input
+                            className="input"
+                            type="date"
+                            value={structureForm.due_date}
+                            disabled={structureLocked}
+                            onChange={(e) => updateStructureForm("due_date", e.target.value)}
+                          />
+                        </div>
+
+                        {feePlanHasCount && !useFeeCustomSplit && (
+                          <>
+                            <input
+                              className="input"
+                              type="number"
+                              min="1"
+                              max="60"
+                              placeholder={
+                                structureForm.plan_type === "Midterm"
+                                  ? "Number of midterms (2)"
+                                  : structureForm.plan_type === "Monthly"
+                                    ? "Number of months (12)"
+                                    : "Number of installments (3)"
+                              }
+                              value={structureForm.installment_count}
+                              disabled={structureLocked}
+                              onChange={(e) => updateStructureForm("installment_count", e.target.value)}
+                            />
+                            <input
+                              className="input"
+                              type="number"
+                              min="1"
+                              max="12"
+                              placeholder="Months between payments"
+                              value={structureForm.interval_months}
+                              disabled={structureLocked}
+                              onChange={(e) => updateStructureForm("interval_months", e.target.value)}
+                            />
+                          </>
+                        )}
+
+                        {structureForm.plan_type !== "Annual" && (
+                          <label className="sm:col-span-3 flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200">
+                            <input
+                              type="checkbox"
+                              checked={useFeeCustomSplit}
+                              disabled={structureLocked}
+                              onChange={(e) => setUseFeeCustomSplit(e.target.checked)}
+                            />
+                            Set each installment's amount and due date myself
+                          </label>
+                        )}
+                      </div>
+
+                      {useFeeCustomSplit && structureForm.plan_type !== "Annual" && (
+                        <div className="space-y-2 rounded-xl border border-dashed border-gray-300 p-3 dark:border-slate-600">
+                          {feeCustomRows.map((row, index) => (
+                            <div key={index} className="grid grid-cols-12 gap-2 items-center">
+                              <span className="col-span-1 text-xs text-gray-500">#{index + 1}</span>
+                              <input
+                                className="input col-span-4"
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                placeholder="Amount"
+                                value={row.amount}
+                                disabled={structureLocked}
+                                onChange={(e) => updateFeeCustomRow(index, "amount", e.target.value)}
+                              />
+                              <input
+                                className="input col-span-5"
+                                type="date"
+                                value={row.due_date}
+                                disabled={structureLocked}
+                                onChange={(e) => updateFeeCustomRow(index, "due_date", e.target.value)}
+                              />
+                              <button
+                                type="button"
+                                disabled={structureLocked || feeCustomRows.length === 1}
+                                onClick={() => removeFeeCustomRow(index)}
+                                className="col-span-2 text-xs text-red-600 disabled:opacity-40"
+                              >
+                                Remove
+                              </button>
+                            </div>
+                          ))}
+                          <div className="flex items-center justify-between">
+                            <button
+                              type="button"
+                              disabled={structureLocked}
+                              onClick={addFeeCustomRow}
+                              className="text-xs text-indigo-600 hover:underline disabled:opacity-40"
+                            >
+                              + Add installment
+                            </button>
+                            <span className="text-xs text-gray-600 dark:text-gray-300">
+                              Total: <strong>{formatMoney(feeCustomTotal)}</strong>
+                            </span>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Preview */}
+                    <div className="rounded-xl bg-gray-50 p-4 dark:bg-slate-900/40 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
+                          Schedule preview
+                        </p>
+                        {feeStructurePreview.loading && (
+                          <span className="text-xs text-gray-500">Calculating...</span>
+                        )}
+                      </div>
+
+                      {feeStructurePreview.error && (
+                        <p className="text-xs text-red-600">{feeStructurePreview.error}</p>
+                      )}
+
+                      {!feeStructurePreview.error && feeStructurePreview.schedule.length === 0 && (
+                        <p className="text-xs text-gray-500">
+                          Enter the amount and first due date to see each installment.
+                        </p>
+                      )}
+
+                      {feeStructurePreview.schedule.length > 0 && (
+                        <>
+                          <div className="divide-y divide-gray-200 dark:divide-slate-700">
+                            {feeStructurePreview.schedule.map((row) => (
+                              <div key={row.sequence_no} className="flex items-center justify-between py-1.5 text-sm">
+                                <span className="text-gray-800 dark:text-gray-100">
+                                  {row.title}
+                                </span>
+                                <span className="text-xs text-gray-500 mr-3">
+                                  due {row.due_date}
+                                </span>
+                                <span className="font-semibold text-gray-800 dark:text-white">
+                                  {formatMoney(row.amount)}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                          <div className="flex items-center justify-between text-sm pt-1">
+                            <span className="text-gray-600 dark:text-gray-300">
+                              Total per student
+                            </span>
+                            <span className="font-bold text-gray-900 dark:text-white">
+                              {formatMoney(feeStructurePreview.total)}
+                            </span>
+                          </div>
+                          <p className="text-xs text-gray-600 dark:text-gray-300">
+                            Will bill <strong>{feeStructurePreview.target_count}</strong> active student(s)
+                            {feeStructurePreview.sample_students.length > 0 && (
+                              <> — e.g. {feeStructurePreview.sample_students.join(", ")}</>
+                            )}
+                            .
+                          </p>
+                        </>
+                      )}
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <button
+                        type="button"
+                        disabled={feeStructureSaving}
+                        onClick={submitStructure}
+                        className="flex-1 bg-indigo-600 text-white py-2 rounded-lg text-sm hover:bg-indigo-700 disabled:opacity-50"
+                      >
+                        {feeStructureSaving
+                          ? "Saving..."
+                          : editingStructure
+                            ? "Save changes"
+                            : "Save fee structure"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={closeStructureForm}
+                        className="sm:w-40 border border-gray-300 text-gray-700 py-2 rounded-lg text-sm dark:border-slate-600 dark:text-gray-200"
+                      >
+                        Cancel
+                      </button>
+                    </div>
                   </div>
                 )}
 
                 <div className="bg-white dark:bg-slate-800 rounded-2xl border border-gray-100 dark:border-slate-700 shadow-sm p-5">
                   <div className="flex items-center justify-between mb-3">
-                    <h3 className="font-bold text-gray-800 dark:text-white">
-                      Templates
-                    </h3>
+                    <h3 className="font-bold text-gray-800 dark:text-white">Fee structures</h3>
                     {feeStructuresLoading && (
-                      <span className="text-xs text-gray-500 dark:text-gray-400">
-                        Loading...
-                      </span>
+                      <span className="text-xs text-gray-500 dark:text-gray-400">Loading...</span>
                     )}
                   </div>
 
                   <div className="space-y-3">
                     {!feeStructuresLoading && feeStructures.length === 0 && (
                       <p className="text-xs text-gray-500 dark:text-gray-400 text-center py-6">
-                        No fee structure templates yet.
+                        No fee structures yet. Create one to bill a school, class, section or student.
                       </p>
                     )}
 
-                    {feeStructures.map((s) => (
-                      <div
-                        key={s.id}
-                        className="border dark:border-slate-700 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
-                      >
-                        <div>
-                          <p className="text-sm font-semibold text-gray-800 dark:text-white">
-                            {s.name}{" "}
-                            <span className="text-[10px] text-gray-400">
-                              ({s.fee_category})
-                            </span>
-                            {!s.is_active && (
-                              <span className="ml-2 text-[10px] px-2 py-0.5 rounded-full bg-gray-200 text-gray-600">
-                                Inactive
-                              </span>
+                    {feeStructures.map((s) => {
+                      const items = Array.isArray(s.items) ? s.items : [];
+                      const shownItems = items.slice(0, 6);
+                      const planLabel = s.plan_type || "Annual";
+                      return (
+                        <div
+                          key={s.id}
+                          className={`border dark:border-slate-700 rounded-xl p-4 space-y-3 ${s.is_active ? "" : "opacity-70"}`}
+                        >
+                          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="text-sm font-semibold text-gray-800 dark:text-white flex flex-wrap items-center gap-2">
+                                {s.name}
+                                <span className="text-[10px] px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-200">
+                                  {s.fee_category}
+                                </span>
+                                <span className="text-[10px] px-2 py-0.5 rounded-full bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-200">
+                                  {planLabel}
+                                </span>
+                                {!s.is_active && (
+                                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-gray-200 text-gray-600">
+                                    Inactive
+                                  </span>
+                                )}
+                              </p>
+                              <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                                {s.academic_year || s.batch_name || "No academic year"} · {s.scope_label} ·{" "}
+                                <strong className="text-gray-700 dark:text-gray-200">{formatMoney(s.amount)}</strong>
+                                {" "}per student
+                              </p>
+                              <p className="text-xs text-gray-500 dark:text-gray-400">
+                                {s.installment_count} installment(s) · Applied to {s.applied_count}/{s.target_count ?? 0} student(s)
+                              </p>
+                            </div>
+
+                            {canWriteAccounts && s.is_active && !s.is_applied && (
+                              <p className="w-full rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+                                Not billed yet. Click Apply so the student sees this fee on their dashboard.
+                              </p>
                             )}
-                          </p>
-                          <p className="text-xs text-gray-500 dark:text-gray-400">
-                            ₹{s.amount} • Due {s.due_date} • Applied to{" "}
-                            {s.applied_count}/{s.target_count} student(s)
-                          </p>
-                        </div>
 
-                        {canWriteAccounts && (
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              disabled={feeStructureApplyingId === s.id}
-                              onClick={() => applyStructure(s.id)}
-                              className="text-xs bg-indigo-600 text-white px-3 py-1.5 rounded-lg hover:bg-indigo-700 disabled:opacity-50"
-                            >
-                              {feeStructureApplyingId === s.id
-                                ? "Applying..."
-                                : "Apply to Students"}
-                            </button>
-
-                            {s.applied_count === 0 && (
-                              <button
-                                type="button"
-                                onClick={() => deleteStructure(s.id)}
-                                className="text-xs border border-red-300 text-red-600 px-3 py-1.5 rounded-lg hover:bg-red-50"
-                              >
-                                Delete
-                              </button>
+                            {canWriteAccounts && (
+                              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                {s.is_active && (
+                                  <button
+                                    type="button"
+                                    disabled={feeStructureApplyingId === s.id}
+                                    onClick={() => applyStructure(s.id)}
+                                    className="text-xs bg-indigo-600 text-white px-3 py-1.5 rounded-lg hover:bg-indigo-700 disabled:opacity-50"
+                                  >
+                                    {feeStructureApplyingId === s.id ? "Applying..." : s.is_applied ? "Apply to new students" : "Apply"}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => startEditStructure(s)}
+                                  className="text-xs border border-gray-300 text-gray-700 px-3 py-1.5 rounded-lg hover:bg-gray-50 dark:border-slate-600 dark:text-gray-200"
+                                >
+                                  {s.is_applied ? "Edit name" : "Edit"}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={feeStructureBusyId === s.id}
+                                  onClick={() => toggleStructureActive(s)}
+                                  className="text-xs border border-gray-300 text-gray-700 px-3 py-1.5 rounded-lg hover:bg-gray-50 dark:border-slate-600 dark:text-gray-200 disabled:opacity-50"
+                                >
+                                  {s.is_active ? "Deactivate" : "Activate"}
+                                </button>
+                                {!s.is_applied && (
+                                  <button
+                                    type="button"
+                                    disabled={feeStructureBusyId === s.id}
+                                    onClick={() => deleteStructure(s.id)}
+                                    className="text-xs border border-red-300 text-red-600 px-3 py-1.5 rounded-lg hover:bg-red-50 disabled:opacity-50"
+                                  >
+                                    Delete
+                                  </button>
+                                )}
+                              </div>
                             )}
                           </div>
-                        )}
-                      </div>
-                    ))}
+
+                          {shownItems.length > 0 && (
+                            <div className="rounded-lg bg-gray-50 dark:bg-slate-900/40 divide-y divide-gray-200 dark:divide-slate-700">
+                              {shownItems.map((item) => (
+                                <div key={item.id} className="flex items-center justify-between px-3 py-1.5 text-xs">
+                                  <span className="text-gray-700 dark:text-gray-200">{item.title}</span>
+                                  <span className="text-gray-500">due {item.due_date}</span>
+                                  <span className="font-semibold text-gray-800 dark:text-white">{formatMoney(item.amount)}</span>
+                                </div>
+                              ))}
+                              {items.length > shownItems.length && (
+                                <div className="px-3 py-1.5 text-xs text-gray-500">
+                                  +{items.length - shownItems.length} more installment(s)
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               </>
@@ -2135,315 +2577,8 @@ function AdminDashboard() {
 
         {/* ===================== FEE REPORTS SECTION START ======================*/}
         {activeSection === "fee-reports" && (
-          <section className="p-0 space-y-6">
-            {!canViewAccounts ? (
-              <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-gray-100 bg-white py-16 text-center shadow-sm dark:border-slate-700 dark:bg-slate-800">
-                <i className="bi bi-lock text-3xl text-gray-400" />
-                <p className="text-sm text-gray-500 dark:text-gray-400">
-                  You don't have access to Fee Reports. Ask your Super
-                  Admin for Accounts access.
-                </p>
-              </div>
-            ) : (
-              <>
-                <div className="bg-gradient-to-r from-purple-600 to-indigo-600 rounded-2xl p-5 text-white shadow-lg">
-                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-                    <div>
-                      <h2 className="text-lg sm:text-xl font-semibold">
-                        Fee Reports
-                      </h2>
-                      <p className="text-xs sm:text-sm opacity-90">
-                        Collection trend, category and batch breakdowns,
-                        and who's furthest behind.
-                      </p>
-                    </div>
-
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        value={reportsAcademicYear}
-                        onChange={(e) => applyAcademicYear(e.target.value)}
-                        placeholder="Filter by year (2026-2027)"
-                        className="input !bg-white/90 !text-gray-800 dark:text-gray-100 text-sm w-56"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                {/* SUMMARY */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-                  {[
-                    {
-                      label: "Total Billed",
-                      icon: "bi-receipt",
-                      badgeCls: "bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300",
-                      value: `₹${reportsSummary.total_billed}`,
-                      className: "text-gray-900 dark:text-white",
-                    },
-                    {
-                      label: "Total Collected",
-                      icon: "bi-cash-stack",
-                      badgeCls: "bg-green-50 text-green-700 dark:bg-green-500/10 dark:text-green-300",
-                      value: `₹${reportsSummary.total_collected}`,
-                      className: "text-green-600",
-                    },
-                    {
-                      label: "Outstanding",
-                      icon: "bi-exclamation-circle",
-                      badgeCls: "bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300",
-                      value: `₹${reportsSummary.total_outstanding}`,
-                      className: "text-amber-500",
-                    },
-                    {
-                      label: "Collection Rate",
-                      icon: "bi-percent",
-                      badgeCls: "bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300",
-                      value: `${reportsSummary.collection_rate}%`,
-                      className: "text-indigo-600",
-                    },
-                  ].map((card) => (
-                    <div
-                      key={card.label}
-                      className="group relative overflow-hidden rounded-2xl border border-gray-100 bg-white p-4 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md dark:border-slate-700 dark:bg-slate-800"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div>
-                          <p className="text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400">
-                            {card.label}
-                          </p>
-                          <p className={`mt-2 text-2xl font-bold ${card.className}`}>
-                            {card.value}
-                          </p>
-                        </div>
-                        <span
-                          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${card.badgeCls}`}
-                        >
-                          <i className={`bi ${card.icon} text-lg`} />
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                {reportsLoading && (
-                  <p className="text-xs text-gray-500 dark:text-gray-400">
-                    Loading reports...
-                  </p>
-                )}
-
-                {/* MONTHLY COLLECTION TREND */}
-                <div className="bg-white dark:bg-slate-800 rounded-2xl border border-gray-100 dark:border-slate-700 shadow-sm p-5">
-                  <h3 className="font-semibold text-gray-800 dark:text-white mb-4">
-                    Collection Trend (Last 12 Months)
-                  </h3>
-
-                  <div className="flex items-end gap-2 h-40">
-                    {monthlyTrend.map((m) => {
-                      const max = Math.max(
-                        1,
-                        ...monthlyTrend.map((x) => x.collected),
-                      );
-                      const heightPct = Math.max(
-                        2,
-                        Math.round((m.collected / max) * 100),
-                      );
-                      return (
-                        <div
-                          key={`${m.year}-${m.month}`}
-                          className="flex-1 flex flex-col items-center justify-end h-full group relative"
-                        >
-                          <div className="absolute -top-6 text-[10px] text-gray-500 dark:text-gray-400 opacity-0 group-hover:opacity-100 transition">
-                            ₹{m.collected}
-                          </div>
-                          <div
-                            className="w-full bg-indigo-500 dark:bg-indigo-400 rounded-t-md"
-                            style={{ height: `${heightPct}%` }}
-                          />
-                          <span className="mt-1 text-[9px] text-gray-500 dark:text-gray-400 rotate-0 whitespace-nowrap">
-                            {m.label}
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                  {/* CATEGORY BREAKDOWN */}
-                  <div className="bg-white dark:bg-slate-800 rounded-2xl border border-gray-100 dark:border-slate-700 shadow-sm p-5">
-                    <h3 className="font-bold text-gray-800 dark:text-white mb-3">
-                      Billed vs Collected by Category
-                    </h3>
-
-                    <div className="space-y-3">
-                      {categoryBreakdown.length === 0 && (
-                        <p className="text-xs text-gray-500 dark:text-gray-400">
-                          No fee data yet.
-                        </p>
-                      )}
-
-                      {categoryBreakdown.map((c) => {
-                        const pct =
-                          c.billed > 0
-                            ? Math.min(100, Math.round((c.collected / c.billed) * 100))
-                            : 0;
-                        return (
-                          <div key={c.category}>
-                            <div className="flex justify-between text-xs mb-1">
-                              <span className="font-medium text-gray-700 dark:text-gray-200">
-                                {c.category}
-                              </span>
-                              <span className="text-gray-500 dark:text-gray-400">
-                                ₹{c.collected} / ₹{c.billed}
-                              </span>
-                            </div>
-                            <div className="h-2 rounded-full bg-gray-100 dark:bg-slate-700 overflow-hidden">
-                              <div
-                                className="h-full bg-green-500"
-                                style={{ width: `${pct}%` }}
-                              />
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* PAYMENT MODE BREAKDOWN */}
-                  <div className="bg-white dark:bg-slate-800 rounded-2xl border border-gray-100 dark:border-slate-700 shadow-sm p-5">
-                    <h3 className="font-bold text-gray-800 dark:text-white mb-3">
-                      Collections by Payment Mode
-                    </h3>
-
-                    <div className="space-y-3">
-                      {paymentModeBreakdown.length === 0 && (
-                        <p className="text-xs text-gray-500 dark:text-gray-400">
-                          No payments recorded yet.
-                        </p>
-                      )}
-
-                      {paymentModeBreakdown.map((m) => {
-                        const max = Math.max(
-                          1,
-                          ...paymentModeBreakdown.map((x) => x.amount),
-                        );
-                        const pct = Math.round((m.amount / max) * 100);
-                        return (
-                          <div key={m.mode}>
-                            <div className="flex justify-between text-xs mb-1">
-                              <span className="font-medium text-gray-700 dark:text-gray-200">
-                                {m.mode}
-                              </span>
-                              <span className="text-gray-500 dark:text-gray-400">
-                                ₹{m.amount} ({m.count})
-                              </span>
-                            </div>
-                            <div className="h-2 rounded-full bg-gray-100 dark:bg-slate-700 overflow-hidden">
-                              <div
-                                className="h-full bg-indigo-500"
-                                style={{ width: `${pct}%` }}
-                              />
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
-
-                {/* BATCH-WISE BREAKDOWN */}
-                <div className="bg-white dark:bg-slate-800 rounded-2xl border border-gray-100 dark:border-slate-700 shadow-sm p-5">
-                  <h3 className="font-bold text-gray-800 dark:text-white mb-3">
-                    Billed vs Collected by Batch
-                  </h3>
-
-                  <div className="space-y-3">
-                    {batchBreakdown.length === 0 && (
-                      <p className="text-xs text-gray-500 dark:text-gray-400">
-                        No fee data yet.
-                      </p>
-                    )}
-
-                    {batchBreakdown.map((b) => {
-                      const pct =
-                        b.billed > 0
-                          ? Math.min(100, Math.round((b.collected / b.billed) * 100))
-                          : 0;
-                      return (
-                        <div key={b.batch_name}>
-                          <div className="flex justify-between text-xs mb-1">
-                            <span className="font-medium text-gray-700 dark:text-gray-200">
-                              {b.batch_name}{" "}
-                              <span className="text-gray-400">
-                                ({b.student_count} students)
-                              </span>
-                            </span>
-                            <span className="text-gray-500 dark:text-gray-400">
-                              ₹{b.collected} / ₹{b.billed} • ₹{b.outstanding} pending
-                            </span>
-                          </div>
-                          <div className="h-2 rounded-full bg-gray-100 dark:bg-slate-700 overflow-hidden">
-                            <div
-                              className="h-full bg-blue-500"
-                              style={{ width: `${pct}%` }}
-                            />
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* TOP DEFAULTERS */}
-                <div className="bg-white dark:bg-slate-800 rounded-2xl border border-gray-100 dark:border-slate-700 shadow-sm p-5">
-                  <h3 className="font-bold text-gray-800 dark:text-white mb-3">
-                    Top Outstanding Balances
-                  </h3>
-
-                  <div className="space-y-2">
-                    {topDefaulters.length === 0 && (
-                      <p className="text-xs text-gray-500 dark:text-gray-400">
-                        No outstanding balances - everyone's paid up.
-                      </p>
-                    )}
-
-                    {topDefaulters.map((d, idx) => (
-                      <button
-                        key={d.student_id}
-                        type="button"
-                        onClick={() => loadStudentFeeDetails(d.student_id)}
-                        className="w-full flex items-center justify-between border dark:border-slate-700 rounded-lg p-3 text-xs text-left hover:bg-gray-50 dark:hover:bg-slate-700"
-                      >
-                        <div className="flex items-center gap-3">
-                          <span className="w-5 h-5 flex items-center justify-center rounded-full bg-red-100 text-red-600 font-semibold text-[10px]">
-                            {idx + 1}
-                          </span>
-                          <div>
-                            <p className="font-medium text-gray-800 dark:text-white">
-                              {d.student_name}{" "}
-                              <span className="text-gray-400">
-                                ({d.student_code})
-                              </span>
-                            </p>
-                            <p className="text-gray-500 dark:text-gray-400">
-                              {d.class_name}
-                            </p>
-                          </div>
-                        </div>
-                        <span className="font-semibold text-red-600">
-                          ₹{d.balance}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </>
-            )}
-          </section>
+          <FeeReportsPanel fetchWithAuth={fetchWithAuth} showToast={showToast} />
         )}
-        {/* ===================== FEE REPORTS SECTION END ========================*/}
-
-        {/* ===================== EXPENSES SECTION START =========================*/}
         {activeSection === "expense-list" && (
           <section className="p-0 space-y-6">
             {!canViewAccounts ? (
@@ -4991,7 +5126,7 @@ function AdminDashboard() {
                           </p>
                           <p className="text-xs text-gray-400 mt-1">
                             {log.created_at
-                              ? new Date(log.created_at).toLocaleString()
+                              ? formatWhen(log.created_at)
                               : ""}
                           </p>
                         </div>
@@ -5767,6 +5902,23 @@ function AdminDashboard() {
                       )}
 
                       <div className="space-y-2">
+                        {canWriteAccounts && Number(feeModalSummary.total_pending) > 0 && (
+                          <div className="flex flex-col gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3 sm:flex-row sm:items-center sm:justify-between dark:border-emerald-900 dark:bg-emerald-950/30">
+                            <p className="text-xs text-emerald-900 dark:text-emerald-200">
+                              Pending ₹{Number(feeModalSummary.total_pending).toLocaleString("en-IN", { minimumFractionDigits: 2 })}.
+                              One payment settles the oldest installments first, and gives one receipt.
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => submitTotalPayment()}
+                              disabled={feeModalSaving}
+                              className="shrink-0 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                            >
+                              Pay all pending
+                            </button>
+                          </div>
+                        )}
+
                         {feeModalInstallments.length === 0 && (
                           <p className="text-xs text-gray-500 dark:text-gray-400">
                             No fee installments yet.
@@ -5901,18 +6053,46 @@ function AdminDashboard() {
                                   ₹{p.amount} • {p.payment_mode}
                                 </p>
                                 <p className="text-gray-500 dark:text-gray-400">
-                                  {p.receipt_number} • {p.payment_date}
+                                  {p.receipt_number} • {formatPaidAt(p.paid_at, p.payment_date)}
                                 </p>
                               </div>
-                              <span
-                                className={`px-2 py-1 rounded-full font-medium ${
-                                  p.status === "Success"
-                                    ? "bg-green-100 text-green-700"
-                                    : "bg-red-100 text-red-600"
-                                }`}
-                              >
-                                {p.status}
-                              </span>
+                              <div className="flex items-center gap-2">
+                                <span
+                                  className={`px-2 py-1 rounded-full font-medium ${
+                                    p.status === "Success"
+                                      ? "bg-green-100 text-green-700"
+                                      : "bg-red-100 text-red-600"
+                                  }`}
+                                >
+                                  {p.status}
+                                </span>
+                                {p.status === "Success" && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      printPaymentReceipt({
+                                        schoolName: schoolDisplayName(),
+                                        student: feeModalStudent,
+                                        payment: p,
+                                        allocations: feeModalPayments
+                                          .filter((x) => x.receipt_number === p.receipt_number)
+                                          .map((x) => {
+                                            const inst = feeModalInstallments.find((i) => i.id === x.installment_id);
+                                            return {
+                                              title: inst?.title || "Fee payment",
+                                              amount: x.amount,
+                                              balance: inst?.balance ?? 0,
+                                            };
+                                          }),
+                                        remainingPending: Number(feeModalSummary.total_pending ?? 0),
+                                      })
+                                    }
+                                    className="rounded-lg border border-gray-300 px-2 py-1 font-medium text-indigo-600 hover:bg-indigo-50 dark:border-slate-600 dark:text-indigo-300"
+                                  >
+                                    Receipt
+                                  </button>
+                                )}
+                              </div>
                             </div>
                           ))}
                         </div>

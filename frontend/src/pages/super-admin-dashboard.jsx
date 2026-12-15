@@ -1,6 +1,8 @@
 import { useNavigate } from "react-router-dom";
 import UserAvatar from "../components/UserAvatar";
 import { useState, useEffect, useRef } from "react";
+import SessionTimeoutField from "../components/auth/SessionTimeoutField";
+import { DASHBOARD_PAGES } from "../controllers/Auth/useRolePermissionManagement";
 import { useDashboardAccess } from "../controllers/Auth/useDashboardAccess";
 import {
   APP_YEAR,
@@ -18,9 +20,6 @@ import {
   StaffSection,
   NoticesSection,
   FeesSection,
-  PayrollSection,
-  ReportsSection,
-  AnalyticsSection,
   ParentsSection,
   EventsSection,
 } from "../components/SuperAdminSections";
@@ -31,8 +30,87 @@ import { useRolePermissionManagement } from "../controllers/Auth/useRolePermissi
 import GlobalSearch from "../components/GlobalSearch";
 import { SchoolName, SchoolLogo } from "../components/SchoolBrand";
 import { schoolDisplayName } from "../lib/schoolProfile";
+import DashboardSwitcher from "../components/DashboardSwitcher";
 
-const SEARCH_SECTIONS = [{ key: "admissions", label: "Admissions" }, { key: "analytics", label: "Analytics" }, { key: "assets", label: "Assets" }, { key: "dashboard", label: "Dashboard" }, { key: "events", label: "Events" }, { key: "fees", label: "Fees" }, { key: "leave", label: "Leave" }, { key: "manage-admins", label: "Manage admins" }, { key: "notices", label: "Notices" }, { key: "parents", label: "Parents" }, { key: "payroll", label: "Payroll" }, { key: "profile", label: "Profile" }, { key: "reports", label: "Reports" }, { key: "roles", label: "Roles" }, { key: "security", label: "Security" }, { key: "settings", label: "Settings" }, { key: "staff", label: "Staff" }];
+// Sidebar structure: the single source for navigation and global search.
+// LINKED_DASHBOARDS open their own page. Everything else renders inside this page.
+const LINKED_DASHBOARDS = {
+  "academic-dashboard": "/academic-admin-dashboard",
+  "accounts-dashboard": "/accounts-admin-dashboard",
+  "library-dashboard": "/library-admin-dashboard",
+  "hostels-dashboard": "/hostel-admin-dashboard",
+};
+
+// dashboardRegistry keys used to check whether this admin may open each linked page.
+const LINKED_DASHBOARD_ACCESS = {
+  "academic-dashboard": "academic-admin-dashboard",
+  "accounts-dashboard": "accounts-admin-dashboard",
+  "library-dashboard": "library-admin-dashboard",
+  "hostels-dashboard": "hostel-admin-dashboard",
+};
+
+const NAV_GROUPS = [
+  {
+    title: "MAIN",
+    items: [["dashboard", "bi-grid-fill", "Dashboard"]],
+  },
+  {
+    title: "USER MANAGEMENT",
+    items: [
+      ["manage-admins", "bi-person-gear", "Manage Admins"],
+      ["parents", "bi-people-fill", "Parents"],
+      ["roles", "bi-shield-lock", "Roles & Permissions"],
+    ],
+  },
+  {
+    title: "ACADEMICS & ADMISSIONS",
+    items: [
+      ["admissions", "bi-file-earmark-text", "Admissions"],
+    ],
+  },
+  {
+    title: "FINANCE",
+    items: [
+      ["fees", "bi-cash-stack", "Fee Overview"],
+    ],
+  },
+  {
+    title: "HR",
+    items: [
+      ["staff", "bi-person-lines-fill", "Staff"],
+      ["leave", "bi-calendar-plus", "Leave Management"],
+    ],
+  },
+  {
+    title: "COMMUNICATION",
+    items: [
+      ["notices", "bi-bell", "Notices"],
+      ["events", "bi-calendar-event", "Events"],
+    ],
+  },
+  {
+    title: "RESOURCES",
+    items: [
+      ["assets", "bi-box-seam", "Assets"],
+    ],
+  },
+  {
+    title: "SYSTEM",
+    items: [
+      ["settings", "bi-gear", "Settings"],
+      ["security", "bi-shield-check", "Security & Logs"],
+    ],
+  },
+];
+
+// Global search covers every in-page section, so it can never list a page the sidebar lacks.
+const SEARCH_SECTIONS = [
+  ...NAV_GROUPS.flatMap((group) => group.items)
+    .filter(([key]) => !LINKED_DASHBOARDS[key])
+    .map(([key, , label]) => ({ key, label })),
+  { key: "profile", label: "Profile" },
+].sort((a, b) => a.label.localeCompare(b.label));
+
 
 function AdminDashboard() {
   // UI STATE (LOCAL COMPONENT STATE)
@@ -252,6 +330,7 @@ function AdminDashboard() {
     deleteRbacRole,
 
     saveRbacRolePermissions,
+    saveRbacSessionTimeouts,
 
     dashboardPages,
     dashboardAccessLevels,
@@ -383,8 +462,93 @@ function AdminDashboard() {
     }
   }, [enrollmentActiveTab, setEnrollmentActiveTab]);
 
+  const openLinkedDashboard = (key) => {
+    navigate(LINKED_DASHBOARDS[key], {
+      state: {
+        from: "super-admin-dashboard",
+        accessBy: "super_admin",
+        activeSection: "dashboard",
+      },
+    });
+    closeSidebarOnMobile();
+  };
+
+  const renderNavGroup = (section) => {
+            const visibleItems = section.items.filter(([key]) => {
+              const accessKey = LINKED_DASHBOARD_ACCESS[key];
+              return !accessKey || canViewDashboard(accessKey);
+            });
+
+            if (visibleItems.length === 0) {
+              return null;
+            }
+
+            return (
+              <div key={section.title}>
+                {sidebarExpanded && (
+                  <p className="text-xs text-gray-400 px-3 mt-4 transition-all duration-300">
+                    {section.title}
+                  </p>
+                )}
+
+                {visibleItems.map(([key, icon, label]) => {
+                  const isDashboardLink = Boolean(LINKED_DASHBOARDS[key]);
+
+                  const isActive = !isDashboardLink && activeSection === key;
+
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      title={!sidebarExpanded ? label : ""}
+                      onClick={() => {
+                        if (LINKED_DASHBOARDS[key]) {
+                          openLinkedDashboard(key);
+                          return;
+                        }
+                        setActiveSection(key);
+                        closeSidebarOnMobile();
+                      }}
+                      className={`relative group flex w-full items-center
+              ${
+                sidebarExpanded
+                  ? "gap-3 px-4 justify-start"
+                  : "justify-center px-0"
+              }
+              py-3 rounded-xl transition-all duration-300 ease-in-out
+              ${
+                isActive
+                  ? "bg-gradient-to-r from-purple-100 to-indigo-100 dark:from-purple-500/20 dark:to-indigo-500/20 text-purple-700 dark:text-purple-300 font-semibold shadow-sm"
+                  : "text-gray-500 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-slate-800 hover:text-gray-800 dark:hover:text-white"
+              }`}
+                    >
+                      {isActive && (
+                        <span className="absolute left-0 top-2 bottom-2 w-1 bg-purple-600 rounded-r-full" />
+                      )}
+
+                      <i className={`bi ${icon} text-base shrink-0`} />
+
+                      <span
+                        className={`whitespace-nowrap truncate overflow-hidden
+                transition-all duration-300 ease-in-out
+                ${
+                  sidebarExpanded
+                    ? "opacity-100 max-w-[180px]"
+                    : "opacity-0 max-w-0"
+                }`}
+                      >
+                        {label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            );
+  };
+
+
   return (
-    <div className="flex">
+    <div className="field-theme flex">
       {/* MOBILE OVERLAY */}
       {sidebarOpen && (
         <div
@@ -430,223 +594,13 @@ function AdminDashboard() {
 
         {/* NAV */}
         <nav className="flex-1 overflow-y-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden scroll-smooth px-2 py-4 space-y-2 text-sm">
-          {[
-            {
-              title: "MAIN",
-              items: [
-                ["dashboard", "bi-grid-fill", "Dashboard"],
-                ["analytics", "bi-bar-chart", "Analytics"],
-              ],
-            },
-            {
-              title: "USER MANAGEMENT",
-              items: [
-                ["manage-admins", "bi-person-gear", "Manage Admins"],
-                ["parents", "bi-people-fill", "Parents"],
-                ["roles", "bi-shield-lock", "Roles & Permissions"],
-              ],
-            },
-            {
-              title: "ACADEMIC",
-              items: [
-                ["academic-dashboard", "bi-mortarboard", "Academic Dashboard"],
-              ],
-            },
-            {
-              title: "ADMISSIONS",
-              items: [["admissions", "bi-file-earmark-text", "Applications"]],
-            },
-            {
-              title: "FINANCE",
-              items: [
-                ["fees", "bi-cash-stack", "Fee Management"],
-                ["reports", "bi-receipt", "Financial Reports"],
-                ["accounts-dashboard", "bi-bank", "Accounts Dashboard"],
-              ],
-            },
-            {
-              title: "COMMUNICATION",
-              items: [["notices", "bi-bell", "Notices"]],
-            },
-            {
-              title: "EVENTS",
-              items: [["events", "bi-calendar-event", "Events"]],
-            },
-            {
-              title: "HR MANAGEMENT",
-              items: [
-                ["staff", "bi-person-lines-fill", "Staff"],
-                ["payroll", "bi-wallet2", "Payroll"],
-                ["leave", "bi-calendar-plus", "Leave Management"],
-                ["hr-dashboard", "bi-people-fill", "HR Dashboard"],
-              ],
-            },
-            {
-              title: "RESOURCES",
-              items: [
-                ["library-dashboard", "bi-journal-bookmark", "Library"],
-                ["assets", "bi-box-seam", "Assets"],
-                ["hostels-dashboard", "bi-building", "Hostel"],
-              ],
-            },
-            {
-              title: "SYSTEM",
-              items: [
-                ["settings", "bi-gear", "Settings"],
-                ["security", "bi-shield-check", "Security & Logs"],
-              ],
-            },
-          ].map((section) => {
-            // key -> dashboardRegistry key, used to check real access
-            const DASHBOARD_LINK_TARGETS = {
-              "library-dashboard": "library-admin-dashboard",
-              "accounts-dashboard": "accounts-admin-dashboard",
-              "hostels-dashboard": "hostel-admin-dashboard",
-              "hr-dashboard": "hr-admin-dashboard",
-              "academic-dashboard": "academic-admin-dashboard",
-            };
-
-            const visibleItems = section.items.filter(([key]) => {
-              const targetDashboardKey = DASHBOARD_LINK_TARGETS[key];
-              return (
-                !targetDashboardKey || canViewDashboard(targetDashboardKey)
-              );
-            });
-
-            if (visibleItems.length === 0) {
-              return null;
-            }
-
-            return (
-              <div key={section.title}>
-                {sidebarExpanded && (
-                  <p className="text-xs text-gray-400 px-3 mt-4 transition-all duration-300">
-                    {section.title}
-                  </p>
-                )}
-
-                {visibleItems.map(([key, icon, label]) => {
-                  const isDashboardLink = [
-                    "library-dashboard",
-                    "accounts-dashboard",
-                    "hostels-dashboard",
-                    "hr-dashboard",
-                    "academic-dashboard",
-                  ].includes(key);
-
-                  const isActive = !isDashboardLink && activeSection === key;
-
-                  return (
-                    <button
-                      key={key}
-                      type="button"
-                      title={!sidebarExpanded ? label : ""}
-                      onClick={() => {
-                        if (key === "library-dashboard") {
-                          navigate("/library-admin-dashboard", {
-                            state: {
-                              from: "super-admin-dashboard",
-                              accessBy: "super_admin",
-                              activeSection: "dashboard",
-                            },
-                          });
-
-                          closeSidebarOnMobile();
-                          return;
-                        }
-
-                        if (key === "accounts-dashboard") {
-                          navigate("/accounts-admin-dashboard", {
-                            state: {
-                              from: "super-admin-dashboard",
-                              accessBy: "super_admin",
-                              activeSection: "dashboard",
-                            },
-                          });
-
-                          closeSidebarOnMobile();
-                          return;
-                        }
-
-                        if (key === "hostels-dashboard") {
-                          navigate("/hostel-admin-dashboard", {
-                            state: {
-                              from: "super-admin-dashboard",
-                              accessBy: "super_admin",
-                              activeSection: "dashboard",
-                            },
-                          });
-
-                          closeSidebarOnMobile();
-                          return;
-                        }
-
-                        if (key === "hr-dashboard") {
-                          navigate("/hr-admin-dashboard", {
-                            state: {
-                              from: "super-admin-dashboard",
-                              accessBy: "super_admin",
-                              activeSection: "dashboard",
-                            },
-                          });
-
-                          closeSidebarOnMobile();
-                          return;
-                        }
-
-                        if (key === "academic-dashboard") {
-                          navigate("/academic-admin-dashboard", {
-                            state: {
-                              from: "super-admin-dashboard",
-                              accessBy: "super_admin",
-                              activeSection: "dashboard",
-                            },
-                          });
-
-                          closeSidebarOnMobile();
-                          return;
-                        }
-
-                        setActiveSection(key);
-                        closeSidebarOnMobile();
-                      }}
-                      className={`relative group flex w-full items-center
-              ${
-                sidebarExpanded
-                  ? "gap-3 px-4 justify-start"
-                  : "justify-center px-0"
-              }
-              py-3 rounded-xl transition-all duration-300 ease-in-out
-              ${
-                isActive
-                  ? "bg-gradient-to-r from-purple-100 to-indigo-100 dark:from-purple-500/20 dark:to-indigo-500/20 text-purple-700 dark:text-purple-300 font-semibold shadow-sm"
-                  : "text-gray-500 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-slate-800 hover:text-gray-800 dark:hover:text-white"
-              }`}
-                    >
-                      {isActive && (
-                        <span className="absolute left-0 top-2 bottom-2 w-1 bg-purple-600 rounded-r-full" />
-                      )}
-
-                      <i className={`bi ${icon} text-base shrink-0`} />
-
-                      <span
-                        className={`whitespace-nowrap truncate overflow-hidden
-                transition-all duration-300 ease-in-out
-                ${
-                  sidebarExpanded
-                    ? "opacity-100 max-w-[180px]"
-                    : "opacity-0 max-w-0"
-                }`}
-                      >
-                        {label}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            );
-          })}
+          {NAV_GROUPS.map(renderNavGroup)}
         </nav>
+
+        {/* MY DASHBOARDS: pinned below the sections, shared with every dashboard */}
+        <div className="shrink-0 border-t border-gray-100 px-2 py-3 dark:border-slate-700">
+          <DashboardSwitcher expanded={sidebarExpanded} />
+        </div>
         {/* FOOTER */}
         <div
           className={`border-t border-gray-100 dark:border-slate-700
@@ -1330,6 +1284,18 @@ function AdminDashboard() {
                             </button>
                           </div>
                         </div>
+
+                        <SessionTimeoutField
+                          key={rbacSelectedRole.id}
+                          role={rbacSelectedRole}
+                          dashboards={DASHBOARD_PAGES}
+                          accessibleCodes={Object.keys(rbacSelectedRole.permissions || {}).filter((code) => {
+                            const p = rbacSelectedRole.permissions[code];
+                            return Boolean(p && (p.view || p.create || p.edit || p.delete));
+                          })}
+                          onSave={saveRbacSessionTimeouts}
+                          saving={rbacSavingPermissions}
+                        />
 
                         {rbacSelectedRole.code === "super-admin" ? (
                           <div className="mx-5 mt-5 flex items-center gap-3 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm text-indigo-700">
@@ -2223,15 +2189,15 @@ function AdminDashboard() {
             {/* CREATE / EDIT ROLE MODAL */}
             {rbacRoleModalOpen && (
               <div
-                className="fixed inset-0 z-[130] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
+                className="fixed inset-0 z-[130] flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-sm sm:items-center sm:p-4"
                 onMouseDown={(event) => {
                   if (event.target === event.currentTarget) {
                     closeRbacRoleModal();
                   }
                 }}
               >
-                <div className="w-full max-w-xl overflow-hidden rounded-2xl bg-white dark:bg-slate-800 shadow-2xl">
-                  <div className="flex items-center justify-between border-b border-slate-200 px-6 py-5">
+                <div className="flex max-h-[92dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl dark:bg-slate-800 sm:max-h-[90vh] sm:rounded-2xl">
+                  <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-4 sm:px-6 sm:py-5">
                     <div>
                       <h3 className="text-lg font-bold text-slate-900">
                         {rbacRoleForm.id ? "Edit Role" : "Add New Role"}
@@ -2254,7 +2220,7 @@ function AdminDashboard() {
                     </button>
                   </div>
 
-                  <div className="space-y-4 p-6">
+                  <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4 sm:p-6">
                     <div>
                       <label className="mb-1.5 block text-sm font-semibold text-slate-700">
                         Role Name
@@ -2329,6 +2295,29 @@ function AdminDashboard() {
                       />
                     </div>
 
+                    <div>
+                      <label htmlFor="rbac-session-timeout" className="mb-1.5 block text-sm font-semibold text-slate-700">
+                        Session timeout (minutes)
+                      </label>
+
+                      <input
+                        id="rbac-session-timeout"
+                        name="session_timeout_minutes"
+                        type="number"
+                        min={5}
+                        max={480}
+                        step={1}
+                        value={rbacRoleForm.session_timeout_minutes ?? ""}
+                        onChange={updateRbacRoleForm}
+                        placeholder="Default: 30"
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
+                      />
+
+                      <p className="mt-1 text-xs text-slate-500">
+                        Users with this role are signed out after this many minutes without activity (5 to 480). Leave blank for the default. A user with several roles gets the shortest time.
+                      </p>
+                    </div>
+
                     <label className="flex cursor-pointer items-center justify-between rounded-xl border border-slate-200 bg-slate-50 p-4">
                       <div>
                         <p className="font-semibold text-slate-800">
@@ -2356,12 +2345,12 @@ function AdminDashboard() {
                     </label>
                   </div>
 
-                  <div className="flex justify-end gap-3 border-t border-slate-200 bg-slate-50 px-6 py-4">
+                  <div className="flex flex-col-reverse gap-2 border-t border-slate-200 bg-slate-50 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4 sm:flex-row sm:justify-end sm:gap-3 sm:px-6">
                     <button
                       type="button"
                       onClick={closeRbacRoleModal}
                       disabled={rbacSavingRole}
-                      className="rounded-lg border border-slate-300 bg-white dark:bg-slate-800 px-5 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-50"
+                      className="w-full sm:w-auto rounded-lg border border-slate-300 bg-white dark:bg-slate-800 px-5 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-50"
                     >
                       Cancel
                     </button>
@@ -2374,7 +2363,7 @@ function AdminDashboard() {
                         !rbacRoleForm.name.trim() ||
                         !rbacRoleForm.code.trim()
                       }
-                      className="inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+                      className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
                     >
                       {rbacSavingRole ? (
                         <>
@@ -3873,10 +3862,9 @@ function AdminDashboard() {
 
         {activeSection === "staff" && <StaffSection />}
         {activeSection === "notices" && <NoticesSection />}
-        {activeSection === "fees" && <FeesSection />}
-        {activeSection === "payroll" && <PayrollSection />}
-        {activeSection === "reports" && <ReportsSection />}
-        {activeSection === "analytics" && <AnalyticsSection />}
+        {activeSection === "fees" && (
+          <FeesSection onOpenAccounts={() => openLinkedDashboard("accounts-dashboard")} />
+        )}
         {activeSection === "parents" && <ParentsSection />}
         {activeSection === "events" && <EventsSection />}
 

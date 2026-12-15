@@ -1,9 +1,6 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from "react";
 import { BASE_URL } from "../../config/appConfig";
 
-let timetableOptionsCache = null;
-let timetableOptionsRequest = null;
-
 export function useTimeTableManagement({ showToast, fetchWithAuth, activeSection, }) {
     const [lectureModalOpen, setLectureModalOpen] = useState(false);
     const [lectures, setLectures] = useState([]);
@@ -50,38 +47,17 @@ export function useTimeTableManagement({ showToast, fetchWithAuth, activeSection
     const [rooms, setRooms] = useState([]);
 
     // MODAL
-    const periods = [
-        {
-            no: 1,
-            start: "09:00",
-            end: "10:00",
-        },
-        {
-            no: 2,
-            start: "10:00",
-            end: "11:00",
-        },
-        {
-            no: 3,
-            start: "11:00",
-            end: "12:00",
-        },
-        {
-            no: 4,
-            start: "12:00",
-            end: "13:00",
-        },
-        {
-            no: 5,
-            start: "14:00",
-            end: "15:00",
-        },
-        {
-            no: 6,
-            start: "15:00",
-            end: "16:00",
-        },
-    ];
+    // Period times are defined per school (Periods manager). Breaks cannot hold a lecture,
+    // so the lecture form only offers teaching periods.
+    const [periodDefs, setPeriodDefs] = useState([]);
+    const [periodsLoading, setPeriodsLoading] = useState(false);
+    const periods = useMemo(
+        () =>
+            periodDefs
+                .filter((p) => !p.is_break)
+                .map((p) => ({ no: p.period_no, start: p.start, end: p.end, label: p.label })),
+        [periodDefs],
+    );
 
     const openLectureModal = (lecture = null) => {
         if (lecture) {
@@ -576,38 +552,15 @@ export function useTimeTableManagement({ showToast, fetchWithAuth, activeSection
 
     const loadTimetableOptions = useCallback(async () => {
         try {
-            if (timetableOptionsCache) {
-                const data = timetableOptionsCache;
+            const [optionsResponse, periodsResponse] = await Promise.all([
+                fetchWithAuth(`${BASE_URL}/admin/timetable/options`),
+                fetchWithAuth(`${BASE_URL}/admin/timetable/periods`),
+            ]);
 
-                setTeachers(data.teachers || []);
-                setSubjects(data.subjects || []);
-                setClasses(data.classes || []);
-                setDivisions(data.divisions || []);
-                setSections(data.sections || []);
-                setRooms(data.rooms || []);
-                return;
+            const data = await optionsResponse.json().catch(() => ({}));
+            if (!optionsResponse.ok) {
+                throw new Error(data.error || "Failed to load options");
             }
-
-            if (!timetableOptionsRequest) {
-                timetableOptionsRequest = fetchWithAuth(
-                    `${BASE_URL}/admin/timetable/options`
-                )
-                    .then(async (response) => {
-                        const data = await response.json();
-
-                        if (!response.ok) {
-                            throw new Error(data.error || "Failed to load options");
-                        }
-
-                        timetableOptionsCache = data;
-                        return data;
-                    })
-                    .finally(() => {
-                        timetableOptionsRequest = null;
-                    });
-            }
-
-            const data = await timetableOptionsRequest;
 
             setTeachers(data.teachers || []);
             setSubjects(data.subjects || []);
@@ -616,34 +569,68 @@ export function useTimeTableManagement({ showToast, fetchWithAuth, activeSection
             setSections(data.sections || []);
             setRooms(data.rooms || []);
 
+            const periodData = await periodsResponse.json().catch(() => ({}));
+            if (periodsResponse.ok) {
+                setPeriodDefs(periodData.periods || []);
+            }
         } catch (error) {
             console.error(error);
             showToast?.("Failed to load timetable options", "error");
         }
     }, [fetchWithAuth, showToast]);
 
-    const didInitRef = useRef(false);
+    // Save the whole period list. Returns { ok, errors } so the editor can show every problem.
+    const savePeriods = useCallback(
+        async (rows) => {
+            setPeriodsLoading(true);
+            try {
+                const response = await fetchWithAuth(`${BASE_URL}/admin/timetable/periods`, {
+                    method: "PUT",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ periods: rows }),
+                });
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok) {
+                    return { ok: false, errors: data.errors || [data.error || "Could not save the periods"] };
+                }
+                setPeriodDefs(data.periods || []);
+                showToast?.("Periods saved", "success");
+                // Lecture times follow their period, so reload the grid.
+                await loadTimetable(filters.academic_class_id);
+                return { ok: true };
+            } catch (error) {
+                console.error(error);
+                return { ok: false, errors: ["Could not reach the server"] };
+            } finally {
+                setPeriodsLoading(false);
+            }
+        },
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [fetchWithAuth, showToast, filters.academic_class_id, loadTimetable],
+    );
+
+    // Reload the options, periods and lectures each time the section opens, so records created
+    // in other sections appear without a page reload. The latest loaders are read through a ref,
+    // so the effect runs only when the section changes. Depending on the loaders directly would
+    // re-run it on every render, because the page recreates them each time.
+    const latestLoaders = useRef({});
+    latestLoaders.current = {
+        loadTimetableOptions,
+        loadTimetable,
+        classId: filters.academic_class_id,
+    };
 
     useEffect(() => {
         if (activeSection !== "timetable") return;
-        if (didInitRef.current) return;
-
-        didInitRef.current = true;
-
-        loadTimetableOptions();
-        loadTimetable(filters.academic_class_id);
-
-    }, [
-        activeSection,
-        loadTimetableOptions,
-        loadTimetable,
-        filters.academic_class_id,
-    ]);
+        const { loadTimetableOptions: loadOptionsNow, loadTimetable: loadLecturesNow, classId } = latestLoaders.current;
+        loadOptionsNow();
+        loadLecturesNow(classId);
+    }, [activeSection]);
 
     // REFRESH
     const refreshTimetable = async () => {
 
-        await loadTimetable(filters.academic_class_id);
+        await Promise.all([loadTimetable(filters.academic_class_id), loadTimetableOptions()]);
 
         showToast?.(
             "Timetable Refreshed",
@@ -658,6 +645,10 @@ export function useTimeTableManagement({ showToast, fetchWithAuth, activeSection
         lectureForm,
         updateLectureForm,
         periods,
+        periodDefs,
+        periodsLoading,
+        savePeriods,
+        loadTimetableOptions,
         classes,
         divisions,
         sections,

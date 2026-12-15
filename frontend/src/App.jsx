@@ -25,6 +25,7 @@ import AcademicAdminDashboard from "./pages/academic-Mgmt-dashboard";
 // Adjust this relative path to wherever useDashboardAccess.js ends up
 import { useDashboardAccess } from "./controllers/Auth/useDashboardAccess";
 import UserIdInUrl from "./components/UserIdInUrl";
+import IdleSessionGuard from "./components/auth/IdleSessionGuard";
 
 function AccessCheckLoader() {
   return (
@@ -126,6 +127,7 @@ export default function App() {
     <>
       {/* react-hot-toast was already a dependency but its <Toaster/> */}
       <Toaster position="top-right" toastOptions={{ duration: 3500 }} />
+      <IdleSessionGuard />
       <Routes>
       {/* ================= PUBLIC ================= */}
 

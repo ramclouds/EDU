@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "axios": "^1.16.0",
+    "qrcode": "^1.5.4",
     "bootstrap-icons": "^1.13.1",
     "chart.js": "^4.5.1",
     "react": "^19.2.4",

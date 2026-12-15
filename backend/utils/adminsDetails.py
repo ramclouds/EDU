@@ -452,7 +452,7 @@ def admin_to_dict(admin):
         "discount_authority": (admin.discount_authority),
         "revenue_view": admin.revenue_view,
         # Security
-        "two_factor_enabled": (admin.two_factor_enabled),
+        "two_factor_enabled": bool(admin.totp_enabled),
         "login_alerts": admin.login_alerts,
         "last_login": (admin.last_login.isoformat() if admin.last_login else None),
         "last_password_change": (

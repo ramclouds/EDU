@@ -24,7 +24,18 @@ TOKEN_EXPIRY_HOURS = float(os.getenv("TOKEN_EXPIRY_HOURS", "12"))
 
 
 # PRODUCTION READY ADMIN MODEL
-class Admin(db.Model):
+class TwoFactorColumns:
+    """Authenticator app (TOTP) settings for a user. Shared by every user type, so the same
+    two-step sign-in works for admins, teachers, students and staff."""
+
+    totp_secret = db.Column(db.Text)  # encrypted (see utils/totp.seal_secret)
+    totp_enabled = db.Column(db.Boolean, nullable=False, default=False, server_default="0")
+    totp_last_counter = db.Column(db.BigInteger)
+    # When this sign-in began. A session also ends after SESSION_MAX_HOURS, however active it is.
+    session_started_at = db.Column(db.DateTime)
+
+
+class Admin(TwoFactorColumns, db.Model):
     __tablename__ = "admins"
 
     # ================= PRIMARY =================
@@ -249,7 +260,7 @@ class Admin(db.Model):
         }
 
 
-class Student(db.Model):
+class Student(TwoFactorColumns, db.Model):
     __tablename__ = "students"
     profile_image = db.Column(db.String(255))
     # Set by the library: a student sees the Library section only when this is true.
@@ -311,7 +322,7 @@ class Student(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
 
-class Teacher(db.Model):
+class Teacher(TwoFactorColumns, db.Model):
     __tablename__ = "teachers"
     profile_image = db.Column(db.String(255))
 
@@ -537,6 +548,35 @@ class Login(MethodView):
             if user.status != "Active":
                 return jsonify({"error": "Account inactive"}), 403
 
+            # Two-step sign-in: the password is correct, now the authenticator code must be too.
+            # The code is checked before any token is issued.
+            if getattr(user, "totp_enabled", False):
+                from utils.totp import open_secret, verify
+                from utils import secret_box
+
+                otp = str(data.get("otp") or "").strip()
+                if not otp:
+                    return jsonify({
+                        "requires_2fa": True,
+                        "error_code": "TWO_FACTOR_REQUIRED",
+                        "message": "Enter the 6-digit code from your authenticator app.",
+                    }), 200
+                try:
+                    secret = open_secret(user.totp_secret)
+                except secret_box.SecretKeyMissing as exc:
+                    logger.error("Two-step sign-in cannot be checked: %s", exc)
+                    return jsonify({"error": "Two-step sign-in is unavailable on this server. Contact support.",
+                                    "error_code": "ENCRYPTION_KEY_MISSING"}), 503
+                step = verify(secret, otp, last_counter=user.totp_last_counter)
+                if step is None:
+                    return jsonify({
+                        "error": "That code is not right. Enter the newest code from your app.",
+                        "error_code": "TWO_FACTOR_INVALID",
+                        "requires_2fa": True,
+                    }), 401
+                user.totp_last_counter = step  # a code cannot be used twice
+                db.session.commit()
+
             # Load effective RBAC access without changing the existing
             rbac_access = None
             dashboard_entry = None
@@ -592,13 +632,37 @@ class Login(MethodView):
                     )
 
             # Generate token only after the dashboard-access check passes,
-            token = new_user_token(current_tenant_slug())
+            tenant_for_token = current_tenant_slug()
+            if not tenant_for_token:
+                # Never issue a token that is not tied to a school: later requests could not
+                # find the school's database, and the user would be signed out again.
+                return jsonify({
+                    "error": "This account is not linked to a school. Ask your school administrator.",
+                    "error_code": "ACCOUNT_NOT_LINKED",
+                }), 403
+            token = new_user_token(tenant_for_token)
             g.pending_session = ("school", token)
             user.auth_token = hash_token(token)
-            user.token_expires_at = datetime.utcnow() + timedelta(
-                hours=TOKEN_EXPIRY_HOURS
-            )
+            from utils.session_policy import idle_deadline
+            user.token_expires_at = idle_deadline(user)
+            user.session_started_at = datetime.utcnow()
             db.session.commit()
+
+            # Record the successful sign-in in the school's activity log.
+            try:
+                from utils.activity_audit import _name_of, _role_of
+                from utils.Notifications import log_activity
+
+                who = _name_of(user)
+                role_label = _role_of(user)
+                log_activity(
+                    user_id=user.id,
+                    role=role_label,
+                    action="sign_in",
+                    description=f"{who} ({role_label}) signed in.",
+                )
+            except Exception:
+                logger.exception("Could not record the sign-in in the activity log")
 
             # Auto dashboard based on role and admin type
             if dashboard_entry is not None:
@@ -742,7 +806,7 @@ class Logout(MethodView):
 
 
 # NON-TEACHING STAFF MODEL
-class NonTeachingStaff(db.Model):
+class NonTeachingStaff(TwoFactorColumns, db.Model):
     __tablename__ = "non_teaching_staff"
 
     # ================= PRIMARY =================

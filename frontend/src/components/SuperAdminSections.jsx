@@ -61,13 +61,13 @@ async function sendJson(method, path, payload) {
 }
 
 const card =
-  "rounded-2xl border border-gray-100 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-800";
-const inputCls =
-  "mt-1 w-full rounded-lg border px-3 py-2 text-sm dark:border-slate-600 dark:bg-slate-900 dark:text-gray-100";
+  "rounded-2xl border border-gray-200/70 bg-white p-5 shadow-sm ring-1 ring-black/[0.02] dark:border-slate-700 dark:bg-slate-800 dark:ring-0";
+// Field styling comes from css/field-theme.css (scoped to .field-theme). This class is only a marker.
+const inputCls = "sa-input";
 const primaryBtn =
-  "rounded-lg bg-gradient-to-r from-indigo-600 to-purple-600 px-4 py-2 text-sm font-medium text-white shadow-md hover:opacity-90 disabled:opacity-50";
+  "inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 px-4 py-2.5 text-sm font-semibold text-white shadow-md shadow-indigo-500/20 transition hover:shadow-lg hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50";
 const dangerBtn =
-  "rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-100 dark:border-red-900 dark:bg-red-950 dark:text-red-300";
+  "rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-medium text-red-700 transition hover:bg-red-100 dark:border-red-900 dark:bg-red-950 dark:text-red-300";
 
 const money = (n) =>
   n === null || n === undefined || n === ""
@@ -105,7 +105,7 @@ function Table({ columns, rows, empty }) {
     <div className="overflow-x-auto">
       <table className="w-full text-sm">
         <thead>
-          <tr className="border-b border-gray-100 text-left text-xs uppercase tracking-wide text-gray-400 dark:border-slate-700">
+          <tr className="border-b border-gray-100 bg-gray-50/70 text-left text-[11px] font-semibold uppercase tracking-wider text-gray-500 dark:border-slate-700 dark:bg-slate-900/40 dark:text-gray-400">
             {columns.map((c) => (
               <th key={c.key} className="px-5 py-3">{c.label}</th>
             ))}
@@ -113,7 +113,7 @@ function Table({ columns, rows, empty }) {
         </thead>
         <tbody>
           {rows.map((row, i) => (
-            <tr key={row.id ?? i} className="border-b border-gray-50 last:border-0 dark:border-slate-700/50">
+            <tr key={row.id ?? i} className="border-b border-gray-100 transition-colors last:border-0 hover:bg-indigo-50/40 dark:border-slate-700/60 dark:hover:bg-slate-700/30">
               {columns.map((c) => (
                 <td key={c.key} className="px-5 py-3 text-gray-700 dark:text-gray-200">
                   {c.render ? c.render(row) : row[c.key] ?? "—"}
@@ -294,7 +294,7 @@ export function NoticesSection() {
                 key: "actions",
                 label: "",
                 render: (n) => (
-                  <button type="button" onClick={() => remove(n.id)} className={dangerBtn}>Remove</button>
+                  <button type="button" onClick={() => remove(n.id)} className={dangerBtn}>Delete</button>
                 ),
               },
             ]}
@@ -306,81 +306,40 @@ export function NoticesSection() {
 }
 
 // FEES — /api/accounts/fees/summary, /fee-structures, /fees/pending
-export function FeesSection() {
+export function FeesSection({ onOpenAccounts }) {
   const summary = useSectionData("/accounts/fees/summary");
   const structures = useSectionData("/accounts/fee-structures");
   const pending = useSectionData("/accounts/fees/pending");
   const s = summary.data?.summary || {};
-  const [showForm, setShowForm] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const blank = { name: "", fee_category: "Tuition", academic_year: "", amount: "", due_date: "" };
-  const [form, setForm] = useState(blank);
-  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
-
-  const submit = async (e) => {
-    e.preventDefault();
-    setSaving(true);
-    try {
-      await sendJson("POST", "/accounts/fee-structures", { ...form, amount: Number(form.amount) });
-      toast.success("Fee structure created");
-      setForm(blank);
-      setShowForm(false);
-      structures.reload();
-      summary.reload();
-    } catch (err) {
-      toast.error(err.message);
-    } finally {
-      setSaving(false);
-    }
-  };
+  const pendingSummary = pending.data?.summary || {};
 
   return (
     <section className="space-y-6">
       <SectionHeader
-        title="Fee Management"
-        subtitle="Collections, fee structures and dues."
+        title="Fee Overview"
+        subtitle="Collections, fee structures and pending dues. Fee structures are created and applied in the Accounts Dashboard."
         action={
-          <button type="button" onClick={() => setShowForm((v) => !v)} className={primaryBtn}>
-            {showForm ? "Close" : "New fee structure"}
-          </button>
+          onOpenAccounts && (
+            <button type="button" onClick={onOpenAccounts} className={primaryBtn}>
+              Open Accounts Dashboard
+            </button>
+          )
         }
       />
 
-      {showForm && (
-        <form onSubmit={submit} className={`${card} grid grid-cols-1 gap-3 sm:grid-cols-2`}>
-          <label className="text-sm font-medium">Name
-            <input required value={form.name} onChange={set("name")} className={inputCls} />
-          </label>
-          <label className="text-sm font-medium">Category
-            <input required value={form.fee_category} onChange={set("fee_category")} className={inputCls} />
-          </label>
-          <label className="text-sm font-medium">Academic year
-            <input required placeholder="2026-27" value={form.academic_year} onChange={set("academic_year")} className={inputCls} />
-          </label>
-          <label className="text-sm font-medium">Amount
-            <input required type="number" min="0" step="0.01" value={form.amount} onChange={set("amount")} className={inputCls} />
-          </label>
-          <label className="text-sm font-medium">Due date
-            <input required type="date" value={form.due_date} onChange={set("due_date")} className={inputCls} />
-          </label>
-          <div className="flex justify-end sm:col-span-2">
-            <button type="submit" disabled={saving} className={primaryBtn}>
-              {saving ? "Saving…" : "Create fee structure"}
-            </button>
-          </div>
-        </form>
-      )}
       <Panel loading={summary.loading} error={summary.error}>
-        <div className="grid grid-cols-2 gap-4 lg:grid-cols-3">
+        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
           <Stat label="Collected this month" value={money(s.collected_this_month)} />
           <Stat label="Total outstanding" value={money(s.total_outstanding)} />
           <Stat label="Overdue installments" value={s.overdue_installments} />
+          <Stat label="Students with dues" value={pending.data ? pendingSummary.count : undefined} />
         </div>
       </Panel>
 
-      <div className={card + " p-0"}>
+      <div className={`${card} p-0`}>
         <div className="border-b border-gray-100 p-5 dark:border-slate-700">
           <h3 className="font-semibold text-gray-800 dark:text-gray-100">Fee structures</h3>
+          <p className="text-xs text-gray-500 dark:text-gray-400">Read only. Edit and apply them in the Accounts Dashboard.</p>
         </div>
         <Panel loading={structures.loading} error={structures.error}>
           <Table
@@ -390,15 +349,21 @@ export function FeesSection() {
               { key: "name", label: "Name" },
               { key: "fee_category", label: "Category" },
               { key: "academic_year", label: "Year" },
-              { key: "amount", label: "Amount", render: (r) => money(r.amount) },
-              { key: "due_date", label: "Due" },
-              { key: "applied_count", label: "Applied to" },
+              { key: "scope_label", label: "Applies to", render: (r) => r.scope_label || "—" },
+              { key: "plan_type", label: "Plan", render: (r) => r.plan_type || "Annual" },
+              { key: "amount", label: "Amount per student", render: (r) => money(r.amount) },
+              { key: "due_date", label: "First due" },
+              {
+                key: "applied_count",
+                label: "Billed",
+                render: (r) => `${r.applied_count ?? 0} / ${r.target_count ?? 0}`,
+              },
             ]}
           />
         </Panel>
       </div>
 
-      <div className={card + " p-0"}>
+      <div className={`${card} p-0`}>
         <div className="border-b border-gray-100 p-5 dark:border-slate-700">
           <h3 className="font-semibold text-gray-800 dark:text-gray-100">Pending dues</h3>
         </div>
@@ -407,9 +372,10 @@ export function FeesSection() {
             rows={pending.data?.pending_fees || []}
             empty="No pending dues."
             columns={[
-              { key: "title", label: "Installment" },
+              { key: "student_name", label: "Student", render: (r) => r.student_name || "—" },
+              { key: "student_code", label: "Student ID", render: (r) => r.student_code || "—" },
               { key: "class_class_name", label: "Class", render: (r) => r.class_class_name || "Not assigned" },
-              { key: "student_id", label: "Student ID" },
+              { key: "title", label: "Installment" },
               { key: "balance", label: "Balance", render: (r) => money(r.balance) },
               { key: "due_date", label: "Due" },
               { key: "status", label: "Status" },
@@ -417,148 +383,6 @@ export function FeesSection() {
           />
         </Panel>
       </div>
-    </section>
-  );
-}
-
-// PAYROLL — /api/accounts/payroll/summary, /payroll/staff
-export function PayrollSection() {
-  const summary = useSectionData("/accounts/payroll/summary");
-  const staff = useSectionData("/accounts/payroll/staff");
-  const s = summary.data?.summary || {};
-  const [running, setRunning] = useState(false);
-
-  const runPayroll = async () => {
-    if (!window.confirm("Generate payslips for the current month for all staff with a salary structure?")) return;
-    setRunning(true);
-    try {
-      const body = await sendJson("POST", "/accounts/payroll/run", {});
-      toast.success(body.message || "Payroll run complete");
-      summary.reload();
-      staff.reload();
-    } catch (err) {
-      toast.error(err.message);
-    } finally {
-      setRunning(false);
-    }
-  };
-
-  return (
-    <section className="space-y-6">
-      <SectionHeader
-        title="Payroll"
-        subtitle={s.month && s.year ? `Pay period ${s.month}/${s.year}` : "Salaries and payslips for this school."}
-        action={
-          <button type="button" onClick={runPayroll} disabled={running} className={primaryBtn}>
-            {running ? "Running…" : "Run payroll"}
-          </button>
-        }
-      />
-      <Panel loading={summary.loading} error={summary.error}>
-        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-          <Stat label="Paid" value={money(s.paid_amount)} />
-          <Stat label="Pending" value={money(s.pending_amount)} />
-          <Stat label="Payslips" value={s.total_payslips} />
-          <Stat label="Pending payslips" value={s.pending_count} />
-        </div>
-      </Panel>
-      <div className={card + " p-0"}>
-        <Panel loading={staff.loading} error={staff.error}>
-          <Table
-            rows={staff.data?.staff || []}
-            empty="No staff on the payroll yet."
-            columns={[
-              { key: "name", label: "Name" },
-              { key: "designation", label: "Designation" },
-              { key: "department", label: "Department" },
-              { key: "gross", label: "Gross", render: (r) => money(r.gross) },
-              { key: "net", label: "Net", render: (r) => money(r.net) },
-              {
-                key: "has_salary_structure",
-                label: "Salary set",
-                render: (r) => (r.has_salary_structure ? "Yes" : "No"),
-              },
-            ]}
-          />
-        </Panel>
-      </div>
-    </section>
-  );
-}
-
-// REPORTS — /api/accounts/financial-overview
-export function ReportsSection() {
-  const { data, loading, error } = useSectionData("/accounts/financial-overview");
-  const s = data?.summary || {};
-  const trend = data?.trend || [];
-
-  return (
-    <section className="space-y-6">
-      <SectionHeader title="Financial Reports" subtitle={data?.period ? `Period: ${data.period}` : "Revenue, costs and net position."} />
-      <Panel loading={loading} error={error}>
-        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-          <Stat label="Total revenue" value={money(s.total_revenue)} />
-          <Stat label="Total cost" value={money(s.total_cost)} />
-          <Stat label="Net" value={money(s.net)} />
-          <Stat label="Fees outstanding" value={money(s.fee_outstanding)} />
-        </div>
-        <div className={card + " mt-6 p-0"}>
-          <Table
-            rows={trend}
-            empty="No financial activity in this period."
-            columns={[
-              { key: "label", label: "Period" },
-              { key: "revenue", label: "Revenue", render: (r) => money(r.revenue) },
-              { key: "cost", label: "Cost", render: (r) => money(r.cost) },
-              { key: "net", label: "Net", render: (r) => money(r.net) },
-            ]}
-          />
-        </div>
-      </Panel>
-    </section>
-  );
-}
-
-// ANALYTICS — students stats, today's attendance, exam dashboard
-export function AnalyticsSection() {
-  const today = new Date().toISOString().slice(0, 10);
-  const students = useSectionData("/admin/students");
-  const attendance = useSectionData(`/admin/attendance/stats?date=${today}&role=students`);
-  const exams = useSectionData("/admin/exams/dashboard");
-  const st = students.data?.stats || {};
-  const at = attendance.data || {};
-  const ex = exams.data?.stats || {};
-
-  return (
-    <section className="space-y-6">
-      <SectionHeader title="Analytics" subtitle={`Students, attendance today (${today}) and exam performance.`} />
-      <h3 className="text-sm font-semibold uppercase tracking-wide text-gray-500">Students</h3>
-      <Panel loading={students.loading} error={students.error}>
-        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-          <Stat label="Total" value={st.total} />
-          <Stat label="Active" value={st.active} />
-          <Stat label="Inactive" value={st.inactive} />
-          <Stat label="Unassigned to a class" value={st.unassigned} />
-        </div>
-      </Panel>
-      <h3 className="text-sm font-semibold uppercase tracking-wide text-gray-500">Attendance today</h3>
-      <Panel loading={attendance.loading} error={attendance.error}>
-        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-          <Stat label="Present" value={at.present} />
-          <Stat label="Absent" value={at.absent} />
-          <Stat label="Late" value={at.late} />
-          <Stat label="Attendance %" value={at.percentage !== undefined ? `${at.percentage}%` : undefined} />
-        </div>
-      </Panel>
-      <h3 className="text-sm font-semibold uppercase tracking-wide text-gray-500">Exams</h3>
-      <Panel loading={exams.loading} error={exams.error}>
-        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-          <Stat label="Pass %" value={ex.pass_percentage !== undefined ? `${ex.pass_percentage}%` : undefined} />
-          <Stat label="Average score" value={ex.average_score} />
-          <Stat label="Results published" value={ex.results_published} />
-          <Stat label="At-risk students" value={ex.at_risk_students} />
-        </div>
-      </Panel>
     </section>
   );
 }
@@ -855,6 +679,23 @@ export function SchoolOverviewSection() {
           <Row label="Classes / subjects" value={`${o.academics.classes} / ${o.academics.subjects}`} />
           <Row label="Exams (published / total)" value={`${o.academics.exams_published} / ${o.academics.exams_total}`} />
           <Row label="Awaiting verification" value={o.academics.exams_awaiting_verification} />
+        </AreaCard>
+
+        <AreaCard title="Exam performance" icon="bi-clipboard-data">
+          {(o.exam_performance || []).length === 0 && (
+            <p className="text-sm text-slate-500 dark:text-slate-400">No published exams yet.</p>
+          )}
+          {(o.exam_performance || []).map((e) => (
+            <Row
+              key={e.exam_id}
+              label={`${e.exam_name}${e.verified ? "" : " (not verified)"}`}
+              value={
+                e.average_percent == null
+                  ? "No marks yet"
+                  : `${e.average_percent}% average · ${e.pass_rate ?? "—"}% pass · ${e.students} student${e.students === 1 ? "" : "s"}`
+              }
+            />
+          ))}
         </AreaCard>
 
         <AreaCard title="Library" icon="bi-book">

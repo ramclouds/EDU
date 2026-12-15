@@ -40,7 +40,7 @@ const RBAC_USER_TYPES = [
   },
 ];
 
-const DASHBOARD_PAGES = [
+export const DASHBOARD_PAGES = [
   {
     key: "library-admin-dashboard",
     moduleCode: "library",
@@ -144,6 +144,7 @@ const EMPTY_ROLE_FORM = {
   description: "",
   user_type: "admin",
   is_active: true,
+  session_timeout_minutes: "",
 };
 
 const EMPTY_USER_FILTERS = {
@@ -1204,6 +1205,9 @@ export function useRolePermissionManagement({
       setRbacRoleForm({
         id: role.id,
 
+        session_timeout_minutes:
+          role.session_timeout_minutes ?? "",
+
         name:
           role.name || "",
 
@@ -1314,6 +1318,12 @@ export function useRolePermissionManagement({
         return false;
       }
 
+      const timeoutRaw = String(rbacRoleForm.session_timeout_minutes ?? "").trim();
+      if (timeoutRaw !== "" && (!/^\d+$/.test(timeoutRaw) || Number(timeoutRaw) < 5 || Number(timeoutRaw) > 480)) {
+        showRbacToast("Session timeout must be between 5 and 480 minutes", "error");
+        return false;
+      }
+
       const payload = {
         name: roleName,
 
@@ -1331,6 +1341,9 @@ export function useRolePermissionManagement({
         is_active: Boolean(
           rbacRoleForm.is_active,
         ),
+
+        session_timeout_minutes:
+          timeoutRaw === "" ? null : Number(timeoutRaw),
       };
 
       try {
@@ -1730,6 +1743,40 @@ export function useRolePermissionManagement({
       },
       [],
     );
+
+  // Saves the selected role's session timeouts: the role default and each dashboard's own time.
+  const saveRbacSessionTimeouts =
+    useCallback(async ({ role, modules }) => {
+      if (!rbacSelectedRoleId) {
+        showRbacToast("Select a role first", "error");
+        return false;
+      }
+      try {
+        setRbacSavingPermissions(true);
+        const responseData = await rbacApiRequest(
+          `/rbac/roles/${rbacSelectedRoleId}/session-timeouts`,
+          {
+            method: "PUT",
+            body: JSON.stringify({ role, modules }),
+          },
+        );
+        const updatedRole = responseData?.role;
+        if (updatedRole?.id) {
+          setRbacRoles((previousRoles) =>
+            previousRoles.map((r) =>
+              String(r.id) === String(updatedRole.id) ? { ...r, ...updatedRole } : r,
+            ),
+          );
+        }
+        showRbacToast("Session timeouts saved");
+        return true;
+      } catch (error) {
+        showRbacToast(error?.message || "Could not save the session timeouts", "error");
+        return false;
+      } finally {
+        setRbacSavingPermissions(false);
+      }
+    }, [rbacSelectedRoleId, showRbacToast]);
 
   const saveRbacRolePermissions =
     useCallback(async () => {
@@ -3466,6 +3513,7 @@ export function useRolePermissionManagement({
     setAllRbacRolePermissions,
     setRbacRoleModulePermissions,
     saveRbacRolePermissions,
+    saveRbacSessionTimeouts,
 
     /* Dashboard-page permissions (configurable page registry) */
 

@@ -1,3 +1,24 @@
+
+// A sign-out redirect that happens again within a few seconds is a loop, not a real sign-out.
+// Where a session that ended on the server sends the person, with a reason for the message.
+function sessionReasonPath(code) {
+  if (code === "SESSION_EXPIRED") return "/?reason=inactive";
+  if (code === "SESSION_MAX_LENGTH") return "/?reason=expired";
+  return "/";
+}
+
+function isDeveloper_(url) {
+  return String(url).includes("/developer/");
+}
+
+const SIGNOUT_KEY = "edu_signout_at";
+function recentlySignedOut() {
+  const at = Number(sessionStorage.getItem(SIGNOUT_KEY) || 0);
+  return Date.now() - at < 15000;
+}
+function markSignedOut() {
+  sessionStorage.setItem(SIGNOUT_KEY, String(Date.now()));
+}
 import { BASE_URL, FILE_BASE_URL } from "../config/appConfig";
 
 // Browser sessions use an HttpOnly cookie that page scripts cannot read. This module:
@@ -51,14 +72,35 @@ export function installApiSession() {
 
     const response = await original(input, { ...init, headers, credentials: "include" });
 
-    const isLogin = /\/login$/.test(url);
+    const isLogin = /\/login(\/2fa)?$/.test(url);
+    // A suspended or expired school: sign out once, with a clear message. Retrying only repeats
+    // the same refusal and floods the screen with errors.
+    if (response.status === 403 && !isLogin && !isDeveloper_(url)) {
+      const body = await response.clone().json().catch(() => ({}));
+      if (body.error_code === "SCHOOL_ACCESS_DENIED" && !recentlySignedOut()) {
+        localStorage.removeItem("signed_in");
+        localStorage.removeItem("edu_last_activity");
+        markSignedOut();
+        window.location.assign("/?reason=suspended");
+      }
+    }
     if (response.status === 401 && !isLogin) {
-      const isDeveloper = url.includes("/developer/");
-      if (isDeveloper) localStorage.removeItem("dev_signed_in");
-      else localStorage.removeItem("signed_in");
-      const path = window.location.pathname;
-      if (!["/", "/Login", "/developer/login"].includes(path)) {
-        window.location.assign(isDeveloper ? "/developer/login" : "/");
+      // Only a real session failure signs the user out. Any other failure is shown, not
+      // turned into a sign-out, which is what made some errors loop back to the login page.
+      const body = await response.clone().json().catch(() => ({}));
+      const sessionCodes = ["SESSION_MISSING", "SESSION_NOT_FOUND", "SESSION_EXPIRED", "SESSION_MAX_LENGTH", "SCHOOL_MISMATCH"];
+      const isSessionFailure = sessionCodes.includes(body.error_code) || !body.error_code;
+      if (isSessionFailure && !recentlySignedOut()) {
+        const isDeveloper = url.includes("/developer/");
+        if (isDeveloper) localStorage.removeItem("dev_signed_in");
+        else localStorage.removeItem("signed_in");
+        const path = window.location.pathname;
+        if (!["/", "/Login", "/developer/login"].includes(path)) {
+          markSignedOut();
+          window.location.assign(
+            isDeveloper ? "/developer/login" : sessionReasonPath(body.error_code),
+          );
+        }
       }
     }
     return response;

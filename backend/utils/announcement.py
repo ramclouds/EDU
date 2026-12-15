@@ -404,7 +404,7 @@ class TeacherNoticeAPI(MethodView):
             result = [
                 serialize_notice(
                     n,
-                    n.id in read_ids,
+                    n.id in read_ids or _created_by_viewer(n, "teacher", teacher_id),
                 )
                 for n in announcements
             ]
@@ -435,6 +435,12 @@ class TeacherNoticeAPI(MethodView):
 
 
 # ================= ADMIN NOTICES =================
+def _created_by_viewer(notice, role, viewer_id):
+    """A notice is read for the person who wrote it. They never open their own notice,
+    so without this it would show as unread in their own notification bell."""
+    return notice.created_by == viewer_id and notice.created_role == role
+
+
 class AdminNoticeAPI(MethodView):
 
     @login_required
@@ -467,7 +473,7 @@ class AdminNoticeAPI(MethodView):
             result = [
                 serialize_notice(
                     n,
-                    n.id in read_ids,
+                    n.id in read_ids or _created_by_viewer(n, "admin", admin_id),
                 )
                 for n in announcements
             ]

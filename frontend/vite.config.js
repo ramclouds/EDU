@@ -7,7 +7,12 @@ const API_TARGET = process.env.VITE_API_PROXY_TARGET || "http://127.0.0.1:5000";
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    // compact: false turns off Babel's size-based compaction, which only printed a notice
+    // for the large dashboard files.
+    react({ babel: { compact: false } }),
+    tailwindcss(),
+  ],
   server: {
     port: 5173,
     // Local school addresses (http://bs2.localhost:5173) call the API through this
