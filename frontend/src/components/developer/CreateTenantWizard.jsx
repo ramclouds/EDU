@@ -3,7 +3,7 @@ import ExternalDatabaseFields, { EMPTY_EXTERNAL, externalReady } from "./Externa
 
 const card = "rounded-2xl border border-gray-100 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-800";
 const input = "mt-1 w-full rounded-lg border px-3 py-2 text-sm dark:border-slate-600 dark:bg-slate-900 dark:text-gray-100";
-const btn = "rounded-lg border px-3 py-2 text-xs font-medium sm:py-1.5 dark:border-slate-600 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-slate-700";
+const btn = "rounded-lg border px-3 py-1.5 text-xs font-medium dark:border-slate-600 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-slate-700";
 const primary = "rounded-lg bg-gradient-to-r from-indigo-600 to-purple-600 px-4 py-2 text-sm font-medium text-white shadow-md hover:opacity-90 disabled:opacity-50";
 
 const PLANS = ["Trial", "Basic", "Pro", "Enterprise", "Custom"];
@@ -151,7 +151,7 @@ export default function CreateTenantWizard({ onClose, api, creating, prefix }) {
     const a = result.admin_login || {};
     const loginHost = (a.login_url || "").replace(/^https?:\/\//, "");
     return (
-      <div className="fixed inset-0 z-[100] flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-4">
+      <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 px-4">
         <div className={`${card} max-h-[90vh] w-full max-w-2xl overflow-y-auto p-6`}>
           <h3 className="text-lg font-semibold text-gray-800 dark:text-gray-100">
             <i className="bi bi-check-circle-fill mr-2 text-emerald-500" />
@@ -199,7 +199,7 @@ export default function CreateTenantWizard({ onClose, api, creating, prefix }) {
     : <span className="text-gray-400">Lowercase letters, digits and hyphens. This becomes the school&apos;s address.</span>;
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-4">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 px-4">
       <div className={`${card} max-h-[90vh] w-full max-w-2xl overflow-y-auto p-6`}>
         <h3 className="text-lg font-semibold text-gray-800 dark:text-gray-100">Create a tenant</h3>
         <p className="mb-4 text-sm text-gray-500 dark:text-gray-400">

@@ -3,7 +3,6 @@ import sys
 
 from app import create_app
 from utils.auth import bcrypt, db
-from utils.database import platform_tables
 from utils.platform import Developer
 
 
@@ -18,7 +17,7 @@ def main():
 
     app = create_app()
     with app.app_context():
-        db.metadata.create_all(bind=db.engine, tables=platform_tables(db.metadata))
+        db.create_all()
         if Developer.query.filter_by(username=username).first():
             print(f"A developer named '{username}' already exists.")
             sys.exit(1)

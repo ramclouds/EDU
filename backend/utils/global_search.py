@@ -76,7 +76,7 @@ def search(term, user):
         class_ids = [tc.academic_class_id for tc in TeacherClass.query.filter_by(teacher_id=user.id).all()]
         from utils.studentDetails import StudentAcademicRecord
         student_ids = [r.student_id for r in StudentAcademicRecord.query.filter(
-            StudentAcademicRecord.academic_class_id.in_(class_ids), (StudentAcademicRecord.is_current == True)).all()] if class_ids else []
+            StudentAcademicRecord.academic_class_id.in_(class_ids), StudentAcademicRecord.is_current.is_(True)).all()] if class_ids else []
         rows = sc(Student).filter(
             Student.id.in_(student_ids), Student.status == "Active",
             db.or_(Student.first_name.ilike(pattern, escape="\\"),
@@ -98,7 +98,7 @@ def search(term, user):
 
     if is_admin and (user.role == "super_admin" or user_has_permission(user, "hr", "view") or user_has_permission(user, "staff", "view")):
         rows = sc(NonTeachingStaff).filter(
-            (NonTeachingStaff.is_deleted == False),
+            NonTeachingStaff.is_deleted.is_(False),
             db.or_(NonTeachingStaff.first_name.ilike(pattern, escape="\\"),
                    NonTeachingStaff.last_name.ilike(pattern, escape="\\"),
                    NonTeachingStaff.staff_id.ilike(pattern, escape="\\"))
@@ -110,7 +110,7 @@ def search(term, user):
     if not is_admin or user.role == "super_admin" or user_has_permission(user, "library", "view"):
         from utils.library import Book
         rows = sc(Book).filter(
-            (Book.is_deleted == False),
+            Book.is_deleted.is_(False),
             db.or_(Book.title.ilike(pattern, escape="\\"),
                    Book.author.ilike(pattern, escape="\\"),
                    Book.isbn.ilike(pattern, escape="\\"),
@@ -123,7 +123,7 @@ def search(term, user):
     if is_admin and (user.role == "super_admin" or user_has_permission(user, "assets", "view")):
         from utils.assets import Asset
         rows = sc(Asset).filter(
-            (Asset.is_deleted == False),
+            Asset.is_deleted.is_(False),
             db.or_(Asset.asset_name.ilike(pattern, escape="\\"),
                    Asset.asset_code.ilike(pattern, escape="\\"),
                    Asset.asset_id.ilike(pattern, escape="\\"),
@@ -141,7 +141,7 @@ def search(term, user):
     else:
         audiences = ["All", "Students"]
     notice_q = sc(Notice).filter(
-        (Notice.is_active == True),
+        Notice.is_active.is_(True),
         db.or_(Notice.title.ilike(pattern, escape="\\"), Notice.description.ilike(pattern, escape="\\")),
         db.or_(Notice.expiry_date.is_(None), Notice.expiry_date >= today),
     )
