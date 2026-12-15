@@ -1,5 +1,4 @@
 import logging
-from utils.database import OracleJSON
 import re
 from datetime import datetime, timezone
 from functools import wraps
@@ -826,7 +825,7 @@ class RBACAuditLog(db.Model):
 
     entity_id = db.Column(db.String(100))
 
-    details = db.Column(OracleJSON)
+    details = db.Column(db.JSON)
 
     ip_address = db.Column(db.String(64))
     user_agent = db.Column(db.String(500))
@@ -1190,7 +1189,7 @@ def user_timeout_candidates(user_type, user_id, school_id=None):
     school_id = school_id or _current_school_id()
     roles = (
         RBACRole.query.join(RBACUserRole, RBACUserRole.role_id == RBACRole.id)
-        .filter(RBACUserRole.user_type == user_type, RBACUserRole.user_id == user_id, (RBACRole.is_active == True))
+        .filter(RBACUserRole.user_type == user_type, RBACUserRole.user_id == user_id, RBACRole.is_active.is_(True))
         .all()
     )
     if not roles:
@@ -1431,80 +1430,78 @@ def permission_required(module_code, action="view"):
 
 # DATABASE SEED
 def seed_rbac_defaults():
-    # Run once after db.create_all() or through a Flask CLI command
+    """Create or refresh the default modules, roles and role permissions.
 
+    Loads everything in a few queries and writes in bulk. The previous version ran
+    a query for every role/module pair, which made new schools slow to create.
+    """
     try:
+        # 1. modules: one query, then add or refresh in memory
+        existing_modules = {m.code: m for m in RBACModule.query.all()}
         module_lookup = {}
-
         for module_data in DEFAULT_MODULES:
-            module = RBACModule.query.filter_by(code=module_data["code"]).first()
-
-            if not module:
+            module = existing_modules.get(module_data["code"])
+            if module is None:
                 module = RBACModule(**module_data)
                 db.session.add(module)
-                db.session.flush()
+                existing_modules[module_data["code"]] = module
             else:
                 module.name = module_data["name"]
                 module.category = module_data["category"]
                 module.sort_order = module_data["sort_order"]
                 module.is_active = True
+            module_lookup[module_data["code"]] = module
+        db.session.flush()  # assigns ids to new modules in one round trip
 
-            module_lookup[module.code] = module
-
+        # 2. default roles: one query
+        existing_roles = {r.code: r for r in RBACRole.query.filter_by(school_id=None).all()}
+        roles = []
         for role_data in DEFAULT_ROLES:
-            role = RBACRole.query.filter_by(
-                code=role_data["code"], school_id=None
-            ).first()
-
-            if not role:
+            role = existing_roles.get(role_data["code"])
+            if role is None:
                 role = RBACRole(
                     name=role_data["name"],
                     code=role_data["code"],
                     description=role_data["description"],
                     user_type=role_data["user_type"],
-                    is_system=role_data.get(
-                        "is_system",
-                        True,
-                    ),
+                    is_system=role_data.get("is_system", True),
                     is_active=True,
                 )
-
                 db.session.add(role)
-                db.session.flush()
-
+                existing_roles[role_data["code"]] = role
             role.name = role_data["name"]
             role.description = role_data["description"]
             role.user_type = role_data["user_type"]
             role.is_system = role_data.get("is_system", True)
+            roles.append((role, role_data))
+        db.session.flush()
 
+        # 3. permissions: one query for every default role, then add or update in memory
+        role_ids = [role.id for role, _ in roles]
+        existing_perms = {}
+        if role_ids:
+            for perm in RBACRolePermission.query.filter(RBACRolePermission.role_id.in_(role_ids)).all():
+                existing_perms[(perm.role_id, perm.module_id)] = perm
+
+        for role, role_data in roles:
             allowed_modules = set(
                 module_lookup.keys()
                 if role_data.get("allow_all")
                 else role_data.get("modules", [])
             )
-
             for module_code, module in module_lookup.items():
-                permission = RBACRolePermission.query.filter_by(
-                    role_id=role.id,
-                    module_id=module.id,
-                ).first()
-
                 enabled = module_code in allowed_modules
-
-                if not permission:
-                    permission = RBACRolePermission(
-                        role_id=role.id,
-                        module_id=module.id,
-                    )
+                permission = existing_perms.get((role.id, module.id))
+                if permission is None:
+                    permission = RBACRolePermission(role_id=role.id, module_id=module.id)
                     db.session.add(permission)
-
+                    existing_perms[(role.id, module.id)] = permission
                 permission.can_view = enabled
                 permission.can_create = enabled
                 permission.can_edit = enabled
                 permission.can_delete = enabled
 
         db.session.commit()
-
         return True
 
     except Exception:
@@ -1568,7 +1565,7 @@ class RBACBootstrapAPI(MethodView):
             now = datetime.utcnow()
 
             active_override_filter = or_(
-                (RBACUserPermissionOverride.is_temporary == False),
+                RBACUserPermissionOverride.is_temporary.is_(False),
                 RBACUserPermissionOverride.expires_at > now,
             )
 
@@ -1589,7 +1586,7 @@ class RBACBootstrapAPI(MethodView):
 
             temporary_access_users = (
                 RBACUserPermissionOverride.query.filter(
-                    (RBACUserPermissionOverride.is_temporary == True),
+                    RBACUserPermissionOverride.is_temporary.is_(True),
                     RBACUserPermissionOverride.expires_at > now,
                     my_users_filter,
                 )
@@ -2183,7 +2180,7 @@ class RBACUserListAPI(MethodView):
             query = model.query.filter(model.school_id == _current_school_id())
 
             if user_type == "admin" and hasattr(model, "is_deleted"):
-                query = query.filter((Admin.is_deleted == False))
+                query = query.filter(Admin.is_deleted.is_(False))
 
             if search:
                 pattern = f"%{search}%"

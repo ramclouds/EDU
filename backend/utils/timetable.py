@@ -1,5 +1,4 @@
 import logging
-from utils.database import OracleTime
 from datetime import datetime, time
 from flask import jsonify, request
 from flask.views import MethodView
@@ -62,8 +61,8 @@ class TimetableLecture(db.Model):
     )
 
     period_no = db.Column(db.Integer, nullable=False)
-    start_time = db.Column(OracleTime, nullable=False)
-    end_time = db.Column(OracleTime, nullable=False)
+    start_time = db.Column(db.Time, nullable=False)
+    end_time = db.Column(db.Time, nullable=False)
     room_no = db.Column(db.String(50))
     lecture_type = db.Column(db.String(30), default="Theory")
     remarks = db.Column(db.String(255))
@@ -89,8 +88,8 @@ class TimetablePeriod(db.Model):
     school_id = db.Column(db.Integer, db.ForeignKey("schools.id"), nullable=True, index=True)
     period_no = db.Column(db.Integer, nullable=False)
     label = db.Column(db.String(40), nullable=False)
-    start_time = db.Column(OracleTime, nullable=False)
-    end_time = db.Column(OracleTime, nullable=False)
+    start_time = db.Column(db.Time, nullable=False)
+    end_time = db.Column(db.Time, nullable=False)
     is_break = db.Column(db.Boolean, nullable=False, default=False)
     sort_order = db.Column(db.Integer, nullable=False, default=0)
 
@@ -128,8 +127,8 @@ class Timetable(db.Model):
         nullable=False,
     )
 
-    start_time = db.Column(OracleTime, nullable=False)
-    end_time = db.Column(OracleTime, nullable=False)
+    start_time = db.Column(db.Time, nullable=False)
+    end_time = db.Column(db.Time, nullable=False)
     subject_name = db.Column(db.String(50), nullable=False)
     teacher_id = db.Column(db.Integer)
     created_at = db.Column(db.DateTime, server_default=db.func.now())

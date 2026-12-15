@@ -64,7 +64,7 @@ class SchoolBranding(db.Model):
     sign_in_description = db.Column(db.String(400))
     sign_in_text = db.Column(db.String(400))
     footer_text = db.Column(db.String(200))
-    footer_links = db.Column(db.String(4000))  # JSON list of {label, url}
+    footer_links = db.Column(db.Text)  # JSON list of {label, url}
     show_self_service_reset = db.Column(db.Boolean, nullable=False, default=False)
     version = db.Column(db.Integer, nullable=False, default=1)
     updated_at = db.Column(db.DateTime, default=datetime.utcnow)
