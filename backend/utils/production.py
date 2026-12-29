@@ -4,7 +4,7 @@ import os
 import re
 import uuid
 
-from flask import g, jsonify, request
+from flask import app, g, jsonify, request
 from sqlalchemy import text
 
 logger = logging.getLogger(__name__)
@@ -116,7 +116,7 @@ def init_production(app, db, is_production):
         # Readiness: the platform database answers.
         try:
             with db.engine.connect() as conn:
-                conn.execute(text("SELECT 1"))
+                conn.execute(text("SELECT 1 FROM DUAL"))
         except Exception:
             logger.exception("Readiness check failed")
             return jsonify({"status": "unavailable"}), 503

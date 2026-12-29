@@ -916,7 +916,7 @@ class PlatformInfoAPI(MethodView):
                         "user": None, "dsn": "unparseable"}
 
         try:
-            db.session.execute(text("SELECT 1"))
+            db.session.execute(text("SELECT 1 FROM DUAL"))
             database["reachable"] = True
         except SQLAlchemyError:
             db.session.rollback()
