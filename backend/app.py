@@ -2,7 +2,6 @@ import os
 from flask import Flask, g, jsonify, send_from_directory, request
 from flask_cors import CORS
 from dotenv import load_dotenv
-from utils.errors import configure_logging, register_error_handlers
 from pathlib import Path
 
 # ==== LOAD ENV ====
@@ -36,10 +35,6 @@ from utils.activity_audit import register_activity_audit  # noqa: E402
 from utils.fee_reports import register_fee_report_routes  # noqa: E402
 from utils.session_policy import register_session_routes  # noqa: E402
 from utils.platform import DeveloperSessionAPI  # noqa: E402
-from utils.developer_admin import register_developer_admin_routes  # noqa: E402
-from utils.school_admins import register_school_admin_routes  # noqa: E402
-from utils.school_delete import register_school_delete_routes  # noqa: E402
-from utils.school_export import register_school_export_routes  # noqa: E402
 from utils.people_profile import register_people_profile_routes  # noqa: E402
 from utils.rolePermissionManagement import RBACRoleSessionTimeoutAPI  # noqa: E402
 from utils.settings_admin import ServiceReloadAPI, SettingsAPI, SettingsApplyAPI
@@ -396,9 +391,6 @@ from utils.rolePermissionManagement import MyRBACAccessAPI, RBACBootstrapAPI, RB
 
 # CREATE APP
 def create_app():
-    configure_logging()
-    from utils.database import prepare_metadata
-    prepare_metadata()
     app = Flask(__name__)
     # Strip /y22-style version prefixes and record the host's tenant before routing.
     app.wsgi_app = TenantRoutingMiddleware(app.wsgi_app)
@@ -406,16 +398,19 @@ def create_app():
     # ==== CONFIG ====
     is_production = os.getenv("FLASK_ENV", "development") == "production"
 
-    from utils.database import platform_url
-    try:
-        platform_uri, platform_args = platform_url()
-    except RuntimeError as exc:
+    mysql_dsn = os.getenv("MYSQL_DSN")
+    if not mysql_dsn:
+        here = Path(__file__).resolve().parent
+        found = ENV_PATH.exists()
+        names = sorted(p.name for p in here.glob(".env*")) or ["none"]
         raise RuntimeError(
-            f"{exc} The app reads backend/.env ({ENV_PATH}, "
-            f"{'found' if ENV_PATH.exists() else 'NOT FOUND'})."
-        ) from exc
-    app.config["SQLALCHEMY_DATABASE_URI"] = platform_uri
-    app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {"connect_args": platform_args}
+            "MYSQL_DSN is not set. The app looked for this file: "
+            f"{ENV_PATH} (found: {'yes' if found else 'NO'}). "
+            f"Files starting with .env in this folder: {', '.join(names)}. "
+            "Make sure the file is named exactly '.env' (not '.env.txt') and sits in the backend folder, "
+            "and that it contains a line: MYSQL_DSN=mysql+pymysql://root:@127.0.0.1/edu_school"
+        )
+    app.config["SQLALCHEMY_DATABASE_URI"] = mysql_dsn
     app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 
     secret_key = os.getenv("APP_SECRET_KEY") or os.getenv("JWT_SECRET")
@@ -606,10 +601,6 @@ def create_app():
     app.add_url_rule("/api/me/password", view_func=MyPasswordAPI.as_view("my_password"), methods=["POST"])
     app.add_url_rule("/api/developer/me/profile", view_func=DeveloperProfileAPI.as_view("developer_profile"), methods=["GET", "PUT"])
     app.add_url_rule("/api/developer/me/password", view_func=DeveloperPasswordAPI.as_view("developer_password"), methods=["POST"])
-    register_developer_admin_routes(app)
-    register_school_admin_routes(app)
-    register_school_delete_routes(app)
-    register_school_export_routes(app)
     app.add_url_rule(
         "/api/developer/login/2fa",
         view_func=DeveloperLoginTwoFactorAPI.as_view("developer_login_2fa"),
@@ -2447,8 +2438,14 @@ def create_app():
             app.logger.exception("Failed to serve assignment file")
             return jsonify({"error": "Unable to serve file"}), 500
 
-    # ERROR HANDLERS: every failure becomes JSON with a request id (utils/errors.py)
-    register_error_handlers(app)
+    # ERROR HANDLERS
+    @app.errorhandler(404)
+    def not_found(e):
+        return jsonify({"error": "API not found"}), 404
+
+    @app.errorhandler(500)
+    def internal_error(e):
+        return jsonify({"error": "Internal server error"}), 500
 
     # RBAC defaults are seeded into each school's database when it is
     # provisioned (utils/tenant_routing.py). Nothing to seed on the platform DB.
@@ -2465,14 +2462,19 @@ if __name__ == "__main__":
         if is_dev:
             # Dev convenience only: create the platform tables. School databases
             # are created by the Developer console when a school is added.
-            from utils.database import platform_tables
-            db.metadata.create_all(bind=db.engine, tables=platform_tables(db.metadata))
+            platform_tables = {
+                "schools", "developers", "developer_audit_logs", "school_domains", "school_branding",
+                "smtp_settings", "mail_broadcasts", "mail_deliveries", "developer_preferences",
+                "school_db_connections",
+            }
+            db.metadata.create_all(
+                bind=db.engine,
+                tables=[t for t in db.metadata.sorted_tables if t.name in platform_tables],
+            )
             from utils.db_connections import ensure_connection_columns
             ensure_connection_columns(db.engine)
-            from utils.database import ensure_platform
+            from utils.schema_guard import ensure_platform
             ensure_platform(db.engine)
-        from utils.developer_admin import ensure_owner_exists
-        ensure_owner_exists()
 
     # debug=True enables the Werkzeug interactive debugger, which allows
     app.run(host="0.0.0.0", port=5000, debug=is_dev)

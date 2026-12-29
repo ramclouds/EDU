@@ -4,7 +4,7 @@ import os
 import re
 import uuid
 
-from flask import g, jsonify, request
+from flask import app, g, jsonify, request
 from sqlalchemy import text
 
 logger = logging.getLogger(__name__)

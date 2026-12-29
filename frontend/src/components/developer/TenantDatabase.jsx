@@ -9,7 +9,7 @@ import ExternalDatabaseFields, { EMPTY_EXTERNAL } from "./ExternalDatabaseFields
 // The school keeps using the platform server until step 4 completes.
 
 const btn =
-  "rounded-lg border px-3 py-2 text-xs font-medium sm:py-1.5 transition dark:border-slate-600 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50";
+  "rounded-lg border px-3 py-1.5 text-xs font-medium transition dark:border-slate-600 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50";
 const btnPrimary =
   "rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50";
 const btnDanger =

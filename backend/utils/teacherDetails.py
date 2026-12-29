@@ -253,7 +253,7 @@ class UpdateTeacherProfile(MethodView):
                     return (
                         datetime.strptime(value, "%Y-%m-%d").date() if value else None
                     )
-                except (ValueError, TypeError):
+                except:
                     return None
 
             #  Safe updates

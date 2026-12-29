@@ -1,4 +1,3 @@
-import { SkeletonRows } from "../ui/Loading";
 import { useMemo, useState } from "react";
 import toast from "react-hot-toast";
 
@@ -115,7 +114,7 @@ export default function SchoolsTable({
 
       {/* Table */}
       {loading ? (
-        <div className="p-4"><SkeletonRows rows={6} cols={6} /></div>
+        <div className="p-10 text-center text-sm text-gray-400">Loading schools…</div>
       ) : rows.length === 0 ? (
         <div className="p-10 text-center text-sm text-gray-400">
           {schools.length === 0 ? "No schools yet. Select New school to create the first one." : "No schools match these filters. Clear the search or choose All."}

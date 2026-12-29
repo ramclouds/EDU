@@ -14,15 +14,18 @@ Flask==3.1.2
 Flask-Bcrypt==1.0.1
 flask-cors==6.0.2
 Flask-Mail==0.10.0
+Flask-MySQLdb==2.0.0
 Flask-SQLAlchemy==3.1.1
 greenlet==3.3.1
 idna==3.11
 itsdangerous==2.2.0
 Jinja2==3.1.6
 MarkupSafe==3.0.3
+mysqlclient==2.2.8
 pillow==12.1.1
 pycparser==3.0
 PyJWT==2.11.0
+PyMySQL==1.1.2
 python-dotenv==1.2.1
 reportlab==4.4.10
 requests==2.33.0
@@ -36,8 +39,6 @@ Werkzeug==3.1.5
 # single-threaded and not hardened against slow/hostile clients.
 # gunicorn is the WSGI server; see wsgi.py + gunicorn_conf.py.
 gunicorn==23.0.0
-# Oracle driver (thin mode, no Oracle Client needed). Pin after testing.
-oracledb>=2.3
 # Proves a school owns its custom domain (DNS TXT lookup)
 dnspython==2.7.0
 # Shared login-protection counters across gunicorn workers (utils/rate_limit.py)

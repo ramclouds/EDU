@@ -1,5 +1,4 @@
 import logging
-from utils.database import OracleJSON
 from datetime import datetime
 from flask import jsonify, request
 from flask.views import MethodView
@@ -26,7 +25,7 @@ class Asset(db.Model):
     asset_code = db.Column(db.String(50), nullable=False)
 
     asset_name = db.Column(db.String(150), nullable=False)
-    asset_description = db.Column(db.String(4000))
+    asset_description = db.Column(db.Text)
 
     category = db.Column(db.String(100), nullable=False)
     sub_category = db.Column(db.String(100))
@@ -71,7 +70,7 @@ class Asset(db.Model):
     last_maintenance_date = db.Column(db.Date)
     next_maintenance_date = db.Column(db.Date)
 
-    maintenance_notes = db.Column(db.String(4000))
+    maintenance_notes = db.Column(db.Text)
 
     insurance_provider = db.Column(db.String(150))
     insurance_policy_number = db.Column(db.String(100))
@@ -79,7 +78,7 @@ class Asset(db.Model):
 
     asset_image = db.Column(db.String(255))
 
-    remarks = db.Column(db.String(4000))
+    remarks = db.Column(db.Text)
 
     # CATEGORY SPECIFIC FIELDS
 
@@ -144,7 +143,7 @@ class AssetHistory(db.Model):
         db.DateTime,
         default=datetime.utcnow,
     )
-    snapshot = db.Column(OracleJSON)
+    snapshot = db.Column(db.JSON)
 
 
 # SERIALIZER

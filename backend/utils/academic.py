@@ -131,7 +131,7 @@ class ExamResult(db.Model):
     grade = db.Column(db.String(5))
 
     status = db.Column(db.String(20), default="Draft")
-    remarks = db.Column(db.String(4000))
+    remarks = db.Column(db.Text)
     created_by = db.Column(
         db.Integer,
         db.ForeignKey("teachers.id"),

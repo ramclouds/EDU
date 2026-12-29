@@ -12,7 +12,7 @@ import math
 import os
 
 from flask import current_app, g, jsonify, request
-from sqlalchemy import func, text
+from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from flask.views import MethodView
 from sqlalchemy.exc import SQLAlchemyError
@@ -90,7 +90,7 @@ class School(db.Model):
 
     contact_email = db.Column(db.String(120))
     contact_phone = db.Column(db.String(20))
-    address = db.Column(db.String(4000))
+    address = db.Column(db.Text)
     logo_url = db.Column(db.String(255))
 
     plan = db.Column(
@@ -99,7 +99,7 @@ class School(db.Model):
         nullable=False,
     )
     # Dashboards for the "Custom" plan, as a JSON list of dashboard keys.
-    custom_dashboards = db.Column(db.String(4000))
+    custom_dashboards = db.Column(db.Text)
     status = db.Column(
         db.Enum("Trial", "Active", "Suspended", "Expired", name="school_status_enum"),
         default="Trial",
@@ -173,31 +173,16 @@ class School(db.Model):
 
 
 def tenant_counts(school):
-    """Student and staff counts, read from that school's own database.
-
-    A school whose database cannot be read is logged and counted as zero, so one broken
-    school does not take the whole developer dashboard down.
-    """
-    import logging
-    from sqlalchemy.exc import SQLAlchemyError
-    from utils.errors import AppError
-
+    """Student and staff counts, read from that school's own database."""
     database_name = school.database_name  # read before leaving the session
     if not database_name:
         return {"student_count": 0, "staff_count": 0}
-    try:
-        with tenant_scope(database_name):
-            # Only enrolled (Active) students count toward the plan limit.
-            return {
-                "student_count": Student.query.filter_by(status="Active").count(),
-                "staff_count": Admin.query.count() + Teacher.query.count(),
-            }
-    except (SQLAlchemyError, AppError) as exc:
-        logging.getLogger(__name__).error(
-            "Could not count students/staff for school %s (%s): %s",
-            school.id, database_name, type(exc).__name__,
-        )
-        return {"student_count": 0, "staff_count": 0}
+    with tenant_scope(database_name):
+        # Only enrolled (Active) students count toward the plan limit.
+        return {
+            "student_count": Student.query.filter_by(status="Active").count(),
+            "staff_count": Admin.query.count() + Teacher.query.count(),
+        }
 
 
 def platform_totals():
@@ -260,9 +245,6 @@ class Developer(db.Model):
         db.Enum("Active", "Inactive", name="developer_status_enum"),
         default="Active",
     )
-    # "owner" manages every developer; "developer" manages only their own profile.
-    # NULL (rows created before roles) is treated as "developer".
-    role = db.Column(db.String(20), default="developer")
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
     def to_dict(self):
@@ -348,8 +330,7 @@ class DeveloperLogin(MethodView):
             return jsonify({"error": "Username/email and password are required"}), 400
 
         dev = Developer.query.filter(
-            (func.lower(Developer.username) == identifier.strip().lower())
-            | (func.lower(Developer.email) == identifier.strip().lower())
+            (Developer.username == identifier) | (Developer.email == identifier)
         ).first()
 
         if not dev or not bcrypt.check_password_hash(dev.password, password):
@@ -830,7 +811,7 @@ class DeveloperAuditLog(db.Model):
     action = db.Column(db.String(60), nullable=False, index=True)
     school_id = db.Column(db.Integer, db.ForeignKey("schools.id"), nullable=True, index=True)
     school_name = db.Column(db.String(200))
-    detail = db.Column(db.String(4000))
+    detail = db.Column(db.Text)
     created_at = db.Column(db.DateTime, default=datetime.utcnow, index=True)
 
     def to_dict(self):

@@ -65,7 +65,7 @@ class Notification(db.Model):
     )
 
     message = db.Column(
-        db.String(4000),
+        db.Text,
         nullable=False,
     )
 
@@ -862,7 +862,7 @@ class ActivityLog(db.Model):
     role = db.Column(db.String(50))
 
     action = db.Column(db.String(100))
-    description = db.Column(db.String(4000))
+    description = db.Column(db.Text)
 
     student_id = db.Column(db.Integer, nullable=True)
     leave_id = db.Column(db.Integer, nullable=True)

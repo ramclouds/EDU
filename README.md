@@ -25,17 +25,14 @@ copy .env.example .env           # Mac/Linux: cp .env.example .env
 Edit `backend/.env`:
 
 ```env
-ORACLE_PLATFORM_USER=EDU_PLATFORM
-ORACLE_PLATFORM_PASSWORD=...
-ORACLE_DSN=edudb_high
-ORACLE_WALLET_DIR=/path/to/wallet
+MYSQL_DSN=mysql+pymysql://USER:PASSWORD@localhost:3306/edu_school
 FLASK_ENV=development
 APP_SECRET_KEY=any-long-random-string
 TOKEN_EXPIRY_HOURS=12
 CORS_ORIGINS=http://localhost:5173
 ```
 
-Create the platform user in Oracle first (see `ORACLE_SETUP.md`), then start the server:
+Create an empty MySQL database named `edu_school`, then start the server:
 
 ```bash
 python app.py

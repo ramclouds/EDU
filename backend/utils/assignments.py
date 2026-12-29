@@ -56,7 +56,7 @@ class Assignment(db.Model):
     )
 
     title = db.Column(db.String(255), nullable=False)
-    description = db.Column(db.String(4000))
+    description = db.Column(db.Text)
 
     assigned_date = db.Column(db.Date, nullable=False)
     due_date = db.Column(db.Date, nullable=False)
@@ -101,7 +101,7 @@ class AssignmentSubmission(db.Model):
         db.Integer, db.ForeignKey("students.id", ondelete="CASCADE"), nullable=False
     )
 
-    submission_file_url = db.Column(db.String(4000))
+    submission_file_url = db.Column(db.Text)
 
     status = db.Column(
         db.Enum("New", "Submitted", "Late", "Needs Resubmission"), default="New"
@@ -110,7 +110,7 @@ class AssignmentSubmission(db.Model):
     submitted_at = db.Column(db.DateTime)
 
     marks_obtained = db.Column(db.Numeric(5, 2), nullable=True)
-    feedback = db.Column(db.String(4000), nullable=True)
+    feedback = db.Column(db.Text, nullable=True)
 
     graded_by = db.Column(
         db.Integer, db.ForeignKey("teachers.id", ondelete="SET NULL"), nullable=True
@@ -132,7 +132,7 @@ class AssignmentFile(db.Model):
     )
 
     file_name = db.Column(db.String(255))
-    file_url = db.Column(db.String(4000), nullable=False)
+    file_url = db.Column(db.Text, nullable=False)
 
 
 # HELPERS

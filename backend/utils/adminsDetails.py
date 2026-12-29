@@ -665,7 +665,7 @@ class UpdateAdminProfile(MethodView):
             if duplicate_conditions:
                 existing_admin = Admin.query.filter(
                     Admin.id != admin_id,
-                    (Admin.is_deleted == False),
+                    Admin.is_deleted.is_(False),
                     or_(*duplicate_conditions),
                 ).first()
 
