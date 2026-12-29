@@ -46,9 +46,9 @@ function apiRootFromAddress() {
   );
   if (school) return `${URL_SCHEME}://${school[1]}.api.${TENANT_BASE_DOMAIN}`;
 
-  if (host === `login.${TENANT_BASE_DOMAIN}` || host === TENANT_BASE_DOMAIN) {
+if (host === `login.${TENANT_BASE_DOMAIN}` || host === TENANT_BASE_DOMAIN) {
     return window.location.origin;
-  }
+}
   const isLocal = host === "localhost" || /^[0-9.]+$/.test(host);
   const underBase = host.endsWith(`.${TENANT_BASE_DOMAIN}`);
   if (!isLocal && !underBase) return window.location.origin; // a school's custom domain
