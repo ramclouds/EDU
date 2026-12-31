@@ -8,6 +8,11 @@ import DeveloperSettings from "../components/developer/DeveloperSettings";
 import ProfileModal from "../components/ProfileModal";
 import ThemeToggle from "../components/ThemeToggle";
 import SchoolsTable from "../components/developer/SchoolsTable";
+import DeveloperManagement from "../components/developer/DeveloperManagement";
+import SchoolAdminManagement from "../components/developer/SchoolAdminManagement";
+import SchoolDangerZone from "../components/developer/SchoolDangerZone";
+import { SkeletonPanel, SkeletonStat } from "../components/ui/Loading";
+import "../css/loading.css";
 
 const STATUS_STYLES = {
   Active: "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300",
@@ -16,6 +21,14 @@ const STATUS_STYLES = {
   Expired: "bg-gray-100 text-gray-600 dark:bg-slate-800 dark:text-gray-400",
 };
 const PLANS = ["Trial", "Basic", "Pro", "Enterprise", "Custom"];
+const NAV = [
+  ["overview", "bi-speedometer2", "Overview"],
+  ["schools", "bi-buildings", "Schools"],
+  ["admins", "bi-person-badge", "School admins"],
+  ["developers", "bi-people", "Developers"],
+  ["audit", "bi-journal-text", "Audit log"],
+  ["platform", "bi-hdd-network", "Platform"],
+];
 const card = "rounded-2xl border border-gray-100 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-800";
 const input = "mt-1 w-full rounded-lg border px-3 py-2 text-sm dark:border-slate-600 dark:bg-slate-900 dark:text-gray-100";
 const developerInitials = (d) => {
@@ -36,7 +49,8 @@ function trialDaysLeft(s) {
   return Math.max(0, Math.ceil(ms / 86400000));
 }
 
-function Stat({ label, value, tone }) {
+function Stat({ label, value, tone, loading }) {
+  if (loading) return <SkeletonStat />;
   return (
     <div className={`${card} p-4`}>
       <p className="text-xs uppercase tracking-wide text-gray-400">{label}</p>
@@ -137,7 +151,7 @@ function SchoolDetail({ schoolId, listRow, api, onClose, onChanged }) {
   if (!detail) {
     return (
       <div className="fixed inset-0 z-[100] flex justify-end bg-black/40">
-        <div className={`${card} h-full w-full max-w-xl overflow-y-auto p-6`}>Loading school…</div>
+        <div className={`${card} h-full w-full sm:max-w-xl overflow-y-auto p-6`}><SkeletonPanel title="Loading school" /></div>
       </div>
     );
   }
@@ -155,7 +169,7 @@ function SchoolDetail({ schoolId, listRow, api, onClose, onChanged }) {
 
   return (
     <div className="fixed inset-0 z-[100] flex justify-end bg-black/40" onClick={onClose}>
-      <div className={`${card} h-full w-full max-w-xl overflow-y-auto rounded-none`} onClick={(e) => e.stopPropagation()}>
+      <div className={`${card} h-full w-full sm:max-w-xl overflow-y-auto rounded-none`} onClick={(e) => e.stopPropagation()}>
         <div className="sticky top-0 z-10 border-b border-gray-100 bg-white p-5 dark:border-slate-700 dark:bg-slate-800">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
@@ -172,10 +186,14 @@ function SchoolDetail({ schoolId, listRow, api, onClose, onChanged }) {
             {tabBtn("settings", "Settings")}
             {tabBtn("admins", `Admins (${detail.admins.length})`)}
             {tabBtn("activity", "Activity")}
+            {tabBtn("danger", "Danger zone")}
           </div>
         </div>
 
         <div className="space-y-5 p-5">
+          {tab === "danger" && (
+            <SchoolDangerZone school={detail} api={api} onDeleted={() => { onClose(); onChanged(); }} />
+          )}
           {tab === "overview" && (
             <>
               <div className="flex flex-wrap items-center gap-2">
@@ -290,7 +308,7 @@ function SchoolDetail({ schoolId, listRow, api, onClose, onChanged }) {
 }
 
 function PlatformPanel({ platform }) {
-  if (!platform) return <div className={`${card} p-10 text-center text-gray-400`}>Loading platform…</div>;
+  if (!platform) return <div className={card}><SkeletonPanel title="Loading platform" /></div>;
   const db = platform.database;
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -367,7 +385,7 @@ export default function DeveloperDashboard() {
   const api = useDeveloperDashboard();
   const { developer, schools, stats, platform, audit, loading, creating } = api;
 
-  const [tab, setTab] = useState("schools");
+  const [tab, setTab] = useState("overview");
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [planFilter, setPlanFilter] = useState("all");
@@ -413,7 +431,7 @@ export default function DeveloperDashboard() {
   return (
     <div className="field-theme min-h-screen bg-gray-50 dark:bg-slate-900">
       <header className="sticky top-0 z-30 border-b border-gray-100 bg-white/90 backdrop-blur dark:border-slate-700 dark:bg-slate-800/90">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-6 py-3">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex items-center gap-3">
             <div className="rounded-xl bg-gradient-to-br from-indigo-600 to-purple-600 p-2.5 text-white shadow-md"><i className="bi bi-hdd-network" /></div>
             <div>
@@ -442,21 +460,35 @@ export default function DeveloperDashboard() {
         </div>
       </header>
 
-      <div className="mx-auto max-w-7xl space-y-6 px-6 py-8">
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-7">
-          <Stat label="Total schools" value={stats?.total_schools} />
-          <Stat label="Active" value={stats?.active_schools} />
-          <Stat label="On trial" value={stats?.trial_schools} />
-          <Stat label="Suspended" value={stats?.suspended_schools} />
-          <Stat label="Trials ending in 7 days" value={expiringSoon} tone="text-amber-600" />
-          <Stat label="Students (all schools)" value={stats?.total_students} />
-        </div>
-
-        <div className="flex gap-1 border-b border-gray-200 dark:border-slate-700">
-          {[["schools", "Schools"], ["audit", "Audit log"], ["platform", "Platform"]].map(([k, label]) => (
-            <button key={k} type="button" onClick={() => setTab(k)} className={`px-4 py-2 text-sm font-medium ${tab === k ? "border-b-2 border-indigo-500 text-indigo-600 dark:text-indigo-300" : "text-gray-500"}`}>{label}</button>
+      <div className="mx-auto flex max-w-7xl flex-col gap-4 px-4 py-5 sm:gap-6 sm:px-6 sm:py-8 md:flex-row md:gap-6">
+        <nav className="-mx-1 flex gap-1 overflow-x-auto px-1 md:sticky md:top-24 md:mx-0 md:w-56 md:shrink-0 md:flex-col md:self-start md:px-0">
+          {NAV.map(([key, icon, label]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setTab(key)}
+              className={`flex items-center gap-2 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium transition ${
+                tab === key
+                  ? "bg-gradient-to-r from-indigo-600 to-purple-600 text-white shadow-md"
+                  : "text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-slate-800"
+              }`}
+            >
+              <i className={`bi ${icon}`} />
+              {label}
+            </button>
           ))}
+        </nav>
+        <main key={tab} className="min-w-0 flex-1 space-y-6 animate-fade-up">
+        {tab === "overview" && (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-4 2xl:grid-cols-7">
+          <Stat loading={!stats} label="Total schools" value={stats?.total_schools} />
+          <Stat loading={!stats} label="Active" value={stats?.active_schools} />
+          <Stat loading={!stats} label="On trial" value={stats?.trial_schools} />
+          <Stat loading={!stats} label="Suspended" value={stats?.suspended_schools} />
+          <Stat loading={!stats} label="Trials ending in 7 days" value={expiringSoon} tone="text-amber-600" />
+          <Stat loading={!stats} label="Students (all schools)" value={stats?.total_students} />
         </div>
+        )}
 
         {tab === "schools" && (
           <SchoolsTable
@@ -485,6 +517,9 @@ export default function DeveloperDashboard() {
         )}
 
         {tab === "platform" && <PlatformPanel platform={platform} />}
+        {tab === "developers" && <DeveloperManagement api={api} developer={developer} />}
+        {tab === "admins" && <SchoolAdminManagement api={api} schools={schools} />}
+        </main>
       </div>
 
       {showSettings && <DeveloperSettings api={api} onClose={() => setShowSettings(false)} />}

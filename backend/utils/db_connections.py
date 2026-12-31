@@ -119,8 +119,8 @@ class SchoolDbConnection(db.Model):
     port = db.Column(db.Integer, default=3306)
     database_name = db.Column(db.String(64))
     username = db.Column(db.String(80))
-    password_enc = db.Column(db.Text)
-    ca_pem_enc = db.Column(db.Text)
+    password_enc = db.Column(db.String(4000))
+    ca_pem_enc = db.Column(db.String(4000))
     ssl_mode = db.Column(db.String(20))
     compressed = db.Column(db.Boolean, nullable=False, default=False)
     comment = db.Column(db.String(255))
@@ -140,8 +140,8 @@ class SchoolDbConnection(db.Model):
     activated_at = db.Column(db.DateTime)
 
     migration_state = db.Column(db.String(12), nullable=False, default=MIGRATION_IDLE)
-    migration_progress = db.Column(db.Text)
-    migration_error = db.Column(db.Text)
+    migration_progress = db.Column(db.String(4000))
+    migration_error = db.Column(db.String(4000))
     migration_started_at = db.Column(db.DateTime)
     migration_heartbeat_at = db.Column(db.DateTime)
     migration_finished_at = db.Column(db.DateTime)
@@ -456,7 +456,7 @@ def copy_school_data(source, target, school_id, progress=None, heartbeat=None):
 # =========================================================================
 # Routing support: the active external connections, used by tenant_engine()
 # =========================================================================
-def load_active_overrides():
+def _mysql_load_active_overrides():
     """{database_name: connection row as a dict} for schools now on their own database.
 
     Read from the platform database. Called by tenant_engine(), so it must not use
@@ -473,7 +473,7 @@ def load_active_overrides():
                 .join(School, School.id == SchoolDbConnection.school_id)
                 .filter(
                     SchoolDbConnection.mode == MODE_EXTERNAL,
-                    School.is_archived.is_(False),
+                    (School.is_archived == False),
                     SchoolDbConnection.migration_state != MIGRATION_RUNNING,
                 )
                 .all()
@@ -506,7 +506,7 @@ def load_active_overrides():
     return out
 
 
-def engine_from_override(override):
+def _mysql_engine_from_override(override):
     password = (
         secret_box.decrypt(override["password_enc"], key_env=KEY_ENV)
         if override.get("password_enc") else None
@@ -570,3 +570,12 @@ def drop_tenant_tables(engine):
     """Undo a failed create on a school's own server. Only ever called on a database that
     was verified empty before we started, so nothing that was there before is removed."""
     db.metadata.drop_all(bind=engine, tables=_tenant_tables())
+
+
+def load_active_overrides():
+    """Bring-your-own-database is not ported to Oracle yet. Every school uses its Oracle account."""
+    return {}
+
+
+def engine_from_override(override):
+    raise NotImplementedError("Bring-your-own-database is not available on Oracle yet.")

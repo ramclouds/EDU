@@ -97,7 +97,7 @@ SETTINGS = [
 
 # Shown on the page, never editable here.
 PROTECTED = [
-    dict(key="MYSQL_DSN", file="backend", group="Protected (edit on the server only)", label="Database connection", kind="dsn"),
+    dict(key="ORACLE_DSN", file="backend", group="Protected (edit on the server only)", label="Database connection", kind="dsn"),
     dict(key="APP_SECRET_KEY", file="backend", group="Protected (edit on the server only)", label="App secret key", kind="secret"),
     dict(key="SMTP_ENCRYPTION_KEY", file="backend", group="Protected (edit on the server only)", label="Email password key", kind="secret"),
     dict(key="FLASK_ENV", file="backend", group="Protected (edit on the server only)", label="Run mode", kind="plain"),
@@ -220,8 +220,7 @@ def _dsn_summary(value):
     if not value:
         return "not set"
     try:
-        parsed = urlparse(value.replace("mysql+pymysql://", "mysql://"))
-        return f"{parsed.hostname or '?'}:{parsed.port or 3306} / {(parsed.path or '/').lstrip('/') or '?'}"
+        return str(value).split("@")[-1][:120]
     except ValueError:
         return "set (could not read)"
 
