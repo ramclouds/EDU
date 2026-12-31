@@ -1,3 +1,4 @@
+from sqlalchemy import case
 import logging
 from flask import jsonify
 from flask.views import MethodView
@@ -69,7 +70,7 @@ def build_class_payload(academic, subject=None, teacher_class_id=None):
             is_current=True,
         )
         .order_by(
-            StudentAcademicRecord.roll_number.is_(None),
+            case((StudentAcademicRecord.roll_number.is_(None), 1), else_=0),
             StudentAcademicRecord.roll_number.asc(),
         )
         .all()

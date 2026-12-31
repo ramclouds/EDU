@@ -1,7 +1,7 @@
 # Database-per-tenant routing.
 #
 # Layout:
-#   * Platform (tenancy) database  - MYSQL_DSN. Holds only the `schools`
+#   * Platform (tenancy) database  - ORACLE_PLATFORM_USER (Oracle). Holds only the `schools`
 #     registry and `developers` / `developer_audit_logs`.
 #   * One database per school      - named by School.database_name, e.g.
 #     edu_sch_a1b2c3. Holds that school's users, roles, marks, fees, etc.
@@ -22,6 +22,7 @@ import re
 import threading
 import time
 import uuid
+from pathlib import Path
 from contextlib import contextmanager
 
 import sqlalchemy as sa
@@ -140,36 +141,6 @@ def _external_engine(database_name, override):
         return engine
 
 
-# Schema checks that have passed (or are being retried) for each school database.
-_schema_checked = set()
-_schema_retry_at = {}
-SCHEMA_RETRY_SECONDS = 60
-
-
-def _check_school_schema(database_name, engine):
-    """Make sure a school database has its tables and columns. Runs until it succeeds.
-
-    A failure is logged and retried after SCHEMA_RETRY_SECONDS, instead of being
-    treated as done for the life of the process.
-    """
-    if database_name in _schema_checked:
-        return
-    if time.monotonic() < _schema_retry_at.get(database_name, 0):
-        return
-    try:
-        from utils.schema_guard import ensure_tenant
-
-        ensure_tenant(engine)
-        _schema_checked.add(database_name)
-        _schema_retry_at.pop(database_name, None)
-    except Exception:
-        _schema_retry_at[database_name] = time.monotonic() + SCHEMA_RETRY_SECONDS
-        logging.getLogger(__name__).exception(
-            "Could not check or create the schema of school database %s; retrying in %d seconds",
-            database_name, SCHEMA_RETRY_SECONDS,
-        )
-
-
 def tenant_engine(database_name):
     """Engine for one school's database (cached, one per school).
 
@@ -185,16 +156,15 @@ def tenant_engine(database_name):
     with _engines_lock:
         engine = _engines.get(database_name)
         if engine is None:
-            engine = create_engine(
-                _platform_url(database_name),
-                pool_pre_ping=True,
-                pool_recycle=1800,
-                pool_size=int(os.getenv("TENANT_POOL_SIZE", "5")),
-                max_overflow=int(os.getenv("TENANT_MAX_OVERFLOW", "5")),
-            )
+            engine = _school_oracle_engine(database_name)
             _engines[database_name] = engine
-    _check_school_schema(database_name, engine)
-    return engine
+            try:
+                from utils.database import ensure_tenant
+
+                ensure_tenant(engine)
+            except Exception:
+                logging.getLogger(__name__).exception("Could not check the school database columns")
+        return engine
 
 
 
@@ -567,7 +537,7 @@ def ensure_tenant_schema(engine, dry_run=False):
     missing = [t for t in tables if t.name not in existing]
     result["created_tables"] = [t.name for t in missing]
     if missing and not dry_run:
-        db.metadata.create_all(bind=engine, tables=missing, checkfirst=False)
+        db.metadata.create_all(bind=engine, tables=missing)
 
     quote = engine.dialect.identifier_preparer.quote
     for table in tables:
@@ -589,69 +559,81 @@ def ensure_tenant_schema(engine, dry_run=False):
     return result
 
 
-def create_missing_tables(engine, tables):
-    """Create the given tables and every table they reference, parents first.
+# ----------------------------------------------------------------- provisioning (Oracle)
+# Schema applied to every new school. Generated from the MySQL dump; see scripts/translate_mysql_to_oracle.py.
+ORACLE_SCHEMA_SQL = Path(__file__).resolve().parent.parent / "db" / "tenant_schema_oracle.sql"
 
-    Existing tables are skipped. This prevents creating a child table (for example
-    rbac_school_session_timeouts) before its parent (rbac_roles) exists, which MySQL
-    rejects with error 1824 "Failed to open the referenced table".
-    """
+
+def _school_oracle_engine(database_name):
+    """Engine for one school's Oracle user. The password is read from the platform database."""
+    from utils import database as op
+    from utils.school_oracle_account_model import SchoolOracleAccount
+
+    row = SchoolOracleAccount.query.filter_by(database_name=database_name).first()
+    if row is None:
+        from utils.errors import AppError
+
+        logger.error("No Oracle account stored for school database %s", database_name)
+        raise AppError("This school's database is not set up. Contact the platform owner.",
+                       status=503, code="school_database_missing")
+    url, connect_args = op.school_connect(row.oracle_username, op.decrypt_password(row.password_encrypted))
+    engine = create_engine(
+        url,
+        connect_args=connect_args,
+        pool_pre_ping=True,
+        pool_recycle=1800,
+        pool_size=int(os.getenv("TENANT_POOL_SIZE", "5")),
+        max_overflow=int(os.getenv("TENANT_MAX_OVERFLOW", "5")),
+    )
+    # Repair older school schemas: add any model column they are missing (runs once per engine).
     from utils.auth import db
-
-    wanted = set()
-    stack = list(tables)
-    while stack:
-        table = stack.pop()
-        if table.name in wanted:
-            continue
-        wanted.add(table.name)
-        for fk in table.foreign_keys:
-            stack.append(fk.column.table)
-    ordered = [t for t in db.metadata.sorted_tables if t.name in wanted]
-    existing = set(sa.inspect(engine).get_table_names())
-    missing = [t for t in ordered if t.name not in existing]
-    if missing:
-        # checkfirst=False: the existence check above already ran in one query
-        db.metadata.create_all(bind=engine, tables=missing, checkfirst=False)
+    from utils.database import sync_missing_columns
+    tables = [t for t in db.metadata.sorted_tables if t.name not in PLATFORM_ONLY_TABLES]
+    added = sync_missing_columns(engine, tables)
+    if added:
+        logger.warning("Repaired school database %s: added %d column(s)", database_name, len(added))
+    return engine
 
 
-# ----------------------------------------------------------------- provisioning
 def create_school_database_schema(school_snapshot):
-    """Create a school's database, every tenant table, and its school row copy.
+    """Create the school's Oracle user, its tables, and a copy of its school row.
 
-    school_snapshot: dict of every School column. No RBAC seeding and no admin
-    here, so migration can bring those across from the old database.
-    Idempotent (CREATE ... IF NOT EXISTS, create_all skips existing tables).
-    Returns the engine for the new database.
+    Safe to re-run: the Oracle user is created once, and tables that already exist are left alone.
+    Returns the engine for the school.
     """
     from utils.auth import db
     from utils.platform import School
+    from utils import database as op
+    from utils.school_oracle_account_model import SchoolOracleAccount
 
     database_name = school_snapshot["database_name"]
     if not DB_NAME_RE.match(database_name or ""):
         raise ValueError(f"Invalid tenant database name: {database_name!r}")
 
-    # 1. create the database (needs CREATE privilege on the MySQL server)
-    server = create_engine(_platform_url(None), pool_pre_ping=True)
-    try:
-        with server.connect() as conn:
-            conn.execute(text(
-                f"CREATE DATABASE IF NOT EXISTS `{database_name}` "
-                "CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+    # 1-4. Oracle user, schema, encrypted credentials (rolled back on failure)
+    if SchoolOracleAccount.query.filter_by(database_name=database_name).first() is None:
+        def store(oracle_user, password):
+            db.session.add(SchoolOracleAccount(
+                school_id=school_snapshot["id"],
+                database_name=database_name,
+                oracle_username=oracle_user,
+                password_encrypted=op.encrypt_password(password),
             ))
-            conn.commit()
-    finally:
-        server.dispose()
+            db.session.commit()
 
+        op.provision_school(database_name, ORACLE_SCHEMA_SQL, store)
+
+    # 5. every model table the dump does not cover (the models are the source of truth)
     engine = tenant_engine(database_name)
+    tables = [t for t in db.metadata.sorted_tables if t.name not in PLATFORM_ONLY_TABLES]
+    from utils.database import create_missing_tables, sync_missing_columns
 
-    # 2. schema: every table except the platform-only ones
-    create_missing_tables(engine, [
-        t for t in db.metadata.sorted_tables
-        if t.name not in PLATFORM_ONLY_TABLES
-    ])
+    created = create_missing_tables(engine, tables)
 
-    # 3. copy of this school's own row, so school_id foreign keys resolve
+    # 5b. the SQL file is older than the models: add columns the school schema lacks
+    sync_missing_columns(engine, tables)
+
+    # 6. copy of this school's own row, so school_id foreign keys resolve
     columns = {c.name for c in School.__table__.columns}
     row = {k: v for k, v in school_snapshot.items() if k in columns}
     with engine.begin() as conn:
@@ -676,7 +658,6 @@ def provision_school_database(school_snapshot, admin_values, engine=None):
         create_school_database_schema(school_snapshot)
         scope = tenant_scope(database_name)
     else:
-        # The school's own server: the caller has opened the engine and verified it is empty.
         from utils.db_connections import prepare_school_database
         prepare_school_database(engine, school_snapshot)
         scope = engine_scope(engine)
@@ -696,18 +677,16 @@ def provision_school_database(school_snapshot, admin_values, engine=None):
 
 def drop_school_database(database_name):
     """Only for rolling back a failed create. Never exposed as an API."""
+    from utils import database as op
+    from utils.auth import db
+    from utils.school_oracle_account_model import SchoolOracleAccount
+
     if not DB_NAME_RE.match(database_name or ""):
         return
     with _engines_lock:
         engine = _engines.pop(database_name, None)
-        _schema_checked.discard(database_name)
-        _schema_retry_at.pop(database_name, None)
     if engine is not None:
         engine.dispose()
-    server = create_engine(_platform_url(None), pool_pre_ping=True)
-    try:
-        with server.connect() as conn:
-            conn.execute(text(f"DROP DATABASE IF EXISTS `{database_name}`"))
-            conn.commit()
-    finally:
-        server.dispose()
+    op.drop_school_account(op.username_for_database(database_name))
+    SchoolOracleAccount.query.filter_by(database_name=database_name).delete()
+    db.session.commit()

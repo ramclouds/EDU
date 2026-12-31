@@ -143,7 +143,7 @@ class AttendanceRecord(db.Model):
     )
     status = db.Column(db.Enum("Present", "Absent", "Late"), nullable=False)
     remarks = db.Column(
-        db.Text,
+        db.String(4000),
         nullable=True,
     )
     marked_by_role = db.Column(
@@ -1025,7 +1025,7 @@ class AdminAttendanceListAPI(MethodView):
                         StudentAcademicRecord,
                         and_(
                             StudentAcademicRecord.student_id == Student.id,
-                            StudentAcademicRecord.is_current.is_(True),
+                            (StudentAcademicRecord.is_current == True),
                         ),
                     )
                     .join(

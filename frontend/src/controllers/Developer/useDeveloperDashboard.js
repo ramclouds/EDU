@@ -562,6 +562,70 @@ export function useDeveloperDashboard() {
     [call],
   );
 
+  // ================= DEVELOPER MANAGEMENT =================
+  // Owners manage every developer; the server enforces who may do what.
+  const loadDevelopers = useCallback(
+    (query = "") => call("GET", `/developers${query ? `?q=${encodeURIComponent(query)}` : ""}`),
+    [call],
+  );
+  const createDeveloper = useCallback((payload) => call("POST", "/developers", payload), [call]);
+  const updateDeveloper = useCallback((id, payload) => call("PUT", `/developers/${id}`, payload), [call]);
+  const setDeveloperRole = useCallback((id, role) => call("POST", `/developers/${id}/role`, { role }), [call]);
+  const setDeveloperStatus = useCallback((id, status) => call("POST", `/developers/${id}/status`, { status }), [call]);
+  const resetDeveloperPassword = useCallback(
+    (id, password) => call("POST", `/developers/${id}/reset-password`, { password }),
+    [call],
+  );
+
+  // ================= SCHOOL ADMINS AND SCHOOL DELETION =================
+  const loadSchoolRoles = useCallback((schoolId) => call("GET", `/schools/${schoolId}/roles`), [call]);
+  const loadSchoolAdmins = useCallback(
+    (schoolId, query = "") => call("GET", `/schools/${schoolId}/admins${query ? `?q=${encodeURIComponent(query)}` : ""}`),
+    [call],
+  );
+  const getSchoolAdmin = useCallback((schoolId, adminId) => call("GET", `/schools/${schoolId}/admins/${adminId}`), [call]);
+  const createSchoolAdmin = useCallback((schoolId, payload) => call("POST", `/schools/${schoolId}/admins`, payload), [call]);
+  const updateSchoolAdmin = useCallback(
+    (schoolId, adminId, payload) => call("PUT", `/schools/${schoolId}/admins/${adminId}`, payload),
+    [call],
+  );
+  const setSchoolAdminRoles = useCallback(
+    (schoolId, adminId, roleIds) => call("PUT", `/schools/${schoolId}/admins/${adminId}/roles`, { role_ids: roleIds }),
+    [call],
+  );
+  const setSchoolAdminStatus = useCallback(
+    (schoolId, adminId, status) => call("POST", `/schools/${schoolId}/admins/${adminId}/status`, { status }),
+    [call],
+  );
+  const resetSchoolAdminPassword = useCallback(
+    (schoolId, adminId, password) => call("POST", `/schools/${schoolId}/admins/${adminId}/reset-password`, { password }),
+    [call],
+  );
+  const deleteSchool = useCallback((schoolId, payload) => call("POST", `/schools/${schoolId}/delete`, payload), [call]);
+
+  // Downloads the school's full backup as a zip. Returns the backup ID, which the delete step needs.
+  const downloadSchoolExport = useCallback(async (schoolId) => {
+    const res = await fetch(`${BASE_URL}/developer/schools/${schoolId}/export`, { headers: authHeaders() });
+    if (handleUnauthorized(res.status)) return { ok: false, unauthorized: true };
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      return { ok: false, error: body.error || "The backup could not be created." };
+    }
+    const blob = await res.blob();
+    const exportId = res.headers.get("X-Export-Id");
+    const disposition = res.headers.get("Content-Disposition") || "";
+    const fileName = (disposition.match(/filename="([^"]+)"/) || [])[1] || "school-backup.zip";
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    return { ok: true, exportId, fileName };
+  }, [authHeaders, handleUnauthorized]);
+
   return {
     dbRequest,
     preflightDatabase,
@@ -614,5 +678,21 @@ export function useDeveloperDashboard() {
     activateSubscription,
     loadSchoolDetail,
     loadActivity,
+    loadDevelopers,
+    createDeveloper,
+    updateDeveloper,
+    setDeveloperRole,
+    setDeveloperStatus,
+    resetDeveloperPassword,
+    loadSchoolRoles,
+    loadSchoolAdmins,
+    getSchoolAdmin,
+    createSchoolAdmin,
+    updateSchoolAdmin,
+    setSchoolAdminRoles,
+    setSchoolAdminStatus,
+    resetSchoolAdminPassword,
+    deleteSchool,
+    downloadSchoolExport,
   };
 }

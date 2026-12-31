@@ -38,7 +38,7 @@ Lower the pool sizes or put ProxySQL in front when schools are many.
 1. Back up everything.
 2. `backend/migrations_phase3_database_per_tenant.sql`, then `migrations_phase4_tenant_creation.sql`, then `migrations_phase5_sign_in_branding.sql`, on the platform database.
 3. Give each existing school a tenant ID (see the phase 3 file).
-4. Stop the app, run `python scripts/migrate_to_tenant_databases.py --dry-run`, then for real. Verify, restart.
+4. Stop the app. The MySQL-to-Oracle migration script was removed; see ORACLE_SETUP.md. Verify, restart.
 5. `python scripts/update_school_databases.py` (adds the new columns to every school database).
 6. Start gunicorn (`wsgi.py`, `gunicorn_conf.py`), reload nginx.
 

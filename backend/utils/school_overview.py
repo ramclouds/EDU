@@ -24,7 +24,7 @@ class Event(db.Model):
         db.Integer, db.ForeignKey("schools.id"), nullable=True, index=True
     )
     title = db.Column(db.String(200), nullable=False)
-    description = db.Column(db.Text)
+    description = db.Column(db.String(4000))
     event_date = db.Column(db.Date, nullable=False)
     location = db.Column(db.String(200))
     category = db.Column(db.String(30), nullable=False, default="Other")

@@ -149,7 +149,7 @@ def _student_class_details(student_id):
         db.session.query(StudentAcademicRecord)
         .filter(
             StudentAcademicRecord.student_id == student_id,
-            StudentAcademicRecord.is_current.is_(True),
+            (StudentAcademicRecord.is_current == True),
         )
         .order_by(StudentAcademicRecord.id.desc())
         .first()
@@ -256,10 +256,10 @@ def _all_staff_persons():
         people.append(_resolve_staff_person("teacher", teacher.id))
 
     if Staff is not None:
-        for staff in Staff.query.filter(Staff.is_deleted.is_(False)).all():
+        for staff in Staff.query.filter((Staff.is_deleted == False)).all():
             people.append(_resolve_staff_person("staff", staff.id))
 
-    for admin in Admin.query.filter(Admin.is_deleted.is_(False)).all():
+    for admin in Admin.query.filter((Admin.is_deleted == False)).all():
         people.append(_resolve_staff_person("admin", admin.id))
 
     return [p for p in people if p]
@@ -368,7 +368,7 @@ def _log_accounts_activity(current_user, action, description):
 def _super_admin_ids():
     rows = Admin.query.filter(
         or_(Admin.admin_type == "Super Admin", Admin.role == "super_admin"),
-        Admin.is_deleted.is_(False),
+        (Admin.is_deleted == False),
     ).all()
     return [a.id for a in rows]
 
@@ -1652,7 +1652,7 @@ class StaffSalaryOverviewAPI(MethodView):
                 SalaryStructure.school_id == current_school_id(),
                 SalaryStructure.record_type == record_type,
                 SalaryStructure.record_id == record_id,
-                SalaryStructure.is_current.is_(True),
+                (SalaryStructure.is_current == True),
             )
             .order_by(SalaryStructure.effective_from.desc())
             .first()
@@ -1702,7 +1702,7 @@ class SalaryStructureAPI(MethodView):
                 SalaryStructure.school_id == current_school_id(),
                 SalaryStructure.record_type == record_type,
                 SalaryStructure.record_id == record_id,
-                SalaryStructure.is_current.is_(True),
+                (SalaryStructure.is_current == True),
             )
             .order_by(SalaryStructure.effective_from.desc())
             .first()
@@ -1740,7 +1740,7 @@ class SalaryStructureAPI(MethodView):
                 SalaryStructure.school_id == current_school_id(),
                 SalaryStructure.record_type == record_type,
                 SalaryStructure.record_id == record_id,
-                SalaryStructure.is_current.is_(True),
+                (SalaryStructure.is_current == True),
             ).update({"is_current": False})
 
             structure = SalaryStructure(
@@ -1840,7 +1840,7 @@ class PayslipListAPI(MethodView):
                     SalaryStructure.school_id == current_school_id(),
                     SalaryStructure.record_type == record_type,
                     SalaryStructure.record_id == record_id,
-                    SalaryStructure.is_current.is_(True),
+                    (SalaryStructure.is_current == True),
                 )
                 .order_by(SalaryStructure.effective_from.desc())
                 .first()
@@ -2320,7 +2320,7 @@ def _students_for_scope(batch_id=None, division_id=None, section_id=None, studen
         .join(StudentAcademicRecord, StudentAcademicRecord.student_id == Student.id)
         .join(AcademicClass, AcademicClass.id == StudentAcademicRecord.academic_class_id)
         .filter(
-            StudentAcademicRecord.is_current.is_(True),
+            (StudentAcademicRecord.is_current == True),
             Student.status == "Active",
         )
     )
@@ -2579,7 +2579,7 @@ class FeeStructureListAPI(MethodView):
         if plan_type in PLAN_TYPES_DB:
             query = query.filter(FeeStructure.plan_type == plan_type)
         if str(request.args.get("active_only") or "").lower() == "true":
-            query = query.filter(FeeStructure.is_active.is_(True))
+            query = query.filter((FeeStructure.is_active == True))
 
         structures = query.order_by(FeeStructure.created_at.desc(), FeeStructure.id.desc()).all()
 
@@ -3395,7 +3395,7 @@ class FeeReportsAPI(MethodView):
                     )
                     .join(Batch, Batch.id == AcademicClass.batch_id)
                     .filter(
-                        StudentAcademicRecord.is_current.is_(True),
+                        (StudentAcademicRecord.is_current == True),
                         Student.id.in_(student_ids),
                     )
                     .all()
@@ -3501,7 +3501,7 @@ class ExpenseCategoryListAPI(MethodView):
 
         query = ExpenseCategory.query.filter(ExpenseCategory.school_id == current_school_id())
         if active_only:
-            query = query.filter(ExpenseCategory.is_active.is_(True))
+            query = query.filter((ExpenseCategory.is_active == True))
 
         categories = query.order_by(ExpenseCategory.name.asc()).all()
 
@@ -3939,7 +3939,7 @@ class BankAccountListAPI(MethodView):
 
         query = BankAccount.query.filter(BankAccount.school_id == current_school_id())
         if active_only:
-            query = query.filter(BankAccount.is_active.is_(True))
+            query = query.filter((BankAccount.is_active == True))
 
         accounts = query.order_by(BankAccount.account_name.asc()).all()
 
@@ -4534,7 +4534,7 @@ class AccountsActivityLogsAPI(MethodView):
                 )
 
             distinct_admins = db.session.query(Admin.id, Admin.first_name, Admin.last_name).filter(
-                Admin.admin_type == "Accounts Admin", Admin.is_deleted.is_(False)
+                Admin.admin_type == "Accounts Admin", (Admin.is_deleted == False)
             ).all()
 
             return (

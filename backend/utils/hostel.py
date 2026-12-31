@@ -33,7 +33,7 @@ def get_student_academic_details(student):
         db.session.query(StudentAcademicRecord)
         .filter(
             StudentAcademicRecord.student_id == student.id,
-            StudentAcademicRecord.is_current.is_(True),
+            (StudentAcademicRecord.is_current == True),
         )
         .order_by(StudentAcademicRecord.id.desc())
         .first()
@@ -531,7 +531,7 @@ class HostelActivityLog(db.Model):
     )
 
     action = db.Column(db.String(100), nullable=False)
-    description = db.Column(db.Text, nullable=False)
+    description = db.Column(db.String(4000), nullable=False)
 
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
@@ -555,7 +555,7 @@ class HostelComplaint(db.Model):
         db.ForeignKey("rooms.id", ondelete="SET NULL"),
     )
 
-    issue = db.Column(db.Text)
+    issue = db.Column(db.String(4000))
 
     status = db.Column(
         db.Enum("Pending", "In Progress", "Resolved"),
@@ -571,7 +571,7 @@ class HostelComplaint(db.Model):
         db.Enum("Low", "Medium", "High", "Urgent"),
         default="Medium",
     )
-    resolution_notes = db.Column(db.Text)
+    resolution_notes = db.Column(db.String(4000))
 
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     resolved_at = db.Column(db.DateTime)
@@ -598,7 +598,7 @@ class HostelMaintenanceRequest(db.Model):
     )
 
     title = db.Column(db.String(150), nullable=False)
-    description = db.Column(db.Text)
+    description = db.Column(db.String(4000))
 
     category = db.Column(
         db.Enum("Electrical", "Plumbing", "Carpentry", "HVAC", "Painting", "Other"),
@@ -621,7 +621,7 @@ class HostelMaintenanceRequest(db.Model):
         db.ForeignKey("hostel_staff.id", ondelete="SET NULL"),
     )
 
-    resolution_notes = db.Column(db.Text)
+    resolution_notes = db.Column(db.String(4000))
 
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     resolved_at = db.Column(db.DateTime)
@@ -868,7 +868,7 @@ class HostelMessMenu(db.Model):
         nullable=False,
     )
 
-    items = db.Column(db.Text)  # newline or comma-separated dish names
+    items = db.Column(db.String(4000))  # newline or comma-separated dish names
     timing = db.Column(db.String(30))  # e.g. "7:30 AM - 9:00 AM", optional
 
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
@@ -5654,7 +5654,7 @@ class HostelMovementListAPI(MethodView):
 
             if movement_date:
                 query = query.filter(
-                    func.date(HostelMovement.check_out_time) == movement_date
+                    func.trunc(HostelMovement.check_out_time) == movement_date
                 )
 
             movements = (
